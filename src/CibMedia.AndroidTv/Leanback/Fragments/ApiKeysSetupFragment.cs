@@ -16,7 +16,7 @@ using Microsoft.Extensions.DependencyInjection;
 
 namespace CibMedia.AndroidTv.Leanback.Fragments;
 
-// Two API keys onto a box driven by a D-pad: a QR to a page this box serves on the LAN, and
+// An API key onto a box driven by a D-pad: a QR to a page this box serves on the LAN, and
 // the fields below it for when there is no phone. A GuidedStepSupportFragment because it
 // brings the TV text field and its IME with it.
 public sealed class ApiKeysSetupFragment : GuidedStepSupportFragment
@@ -190,9 +190,7 @@ public sealed class ApiKeysSetupFragment : GuidedStepSupportFragment
             ApiKeySetupStatus.Unreachable => ResourceConstant.String.setup_key_unreachable,
             ApiKeySetupStatus.Saved => ResourceConstant.String.setup_key_set,
             _ when _keys?.Has(kind) == true => ResourceConstant.String.setup_key_set,
-            _ => kind is ApiKeyKind.Tmdb
-                ? ResourceConstant.String.setup_tmdb_hint
-                : ResourceConstant.String.setup_cibmedia_hint
+            _ => ResourceConstant.String.setup_tmdb_hint
         };
     }
 

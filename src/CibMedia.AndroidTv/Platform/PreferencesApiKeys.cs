@@ -35,7 +35,7 @@ public sealed class PreferencesApiKeys : IApiKeys
 
     private static string NameOf(ApiKeyKind kind)
     {
-        return kind is ApiKeyKind.Tmdb ? "apiKey" : "cibmediaApiKey";
+        return kind is ApiKeyKind.Tmdb ? "apiKey" : throw new ArgumentOutOfRangeException(nameof(kind));
     }
 
     private static string? Blank(string? value)

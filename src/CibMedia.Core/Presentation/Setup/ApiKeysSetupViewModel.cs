@@ -4,8 +4,8 @@ using CibMedia.Core.Common;
 
 namespace CibMedia.Core.Presentation.Setup;
 
-// Two keys and two ways in for each, typed on the remote or posted from a phone, all landing
-// in SubmitAsync so a key is checked and stored the same way whichever it came from.
+// Two ways in for a key, typed on the remote or posted from a phone, both landing in
+// SubmitAsync so a key is checked and stored the same way whichever it came from.
 public sealed class ApiKeysSetupViewModel : ViewModel<ApiKeysSetupState>
 {
     private readonly IApiKeyCheck _check;

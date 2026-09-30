@@ -48,12 +48,11 @@
   <string name="search_results">Results</string>
 
   <string name="setup_title">Set up your TV</string>
-  <string name="setup_description">Two keys and you are in: TMDb for the catalogue, CibMedia for playback</string>
-  <string name="setup_description_handoff">Scan with your phone to paste your keys</string>
+  <string name="setup_description">One key and you are in: your TMDb key for the catalogue</string>
+  <string name="setup_description_handoff">Scan with your phone to paste your key</string>
   <string name="setup_tmdb_label">TMDb API key</string>
   <!-- Under each field until that key has been tried: where it comes from. -->
   <string name="setup_tmdb_hint">themoviedb.org/settings/api</string>
-  <string name="setup_cibmedia_hint">Ask a friend</string>
   <string name="setup_key_set">Saved</string>
   <string name="setup_key_checking">Checking…</string>
   <!-- Refused is the user's to fix; unreachable is the network's. -->
