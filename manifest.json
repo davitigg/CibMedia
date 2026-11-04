@@ -1,10 +1,10 @@
 ﻿{
-    "versionCode": 6,
-    "versionName": "2.4",
-    "apkUrl": "https://github.com/davitigg/CibMedia/releases/download/v2.4/cibmedia-2.4.apk",
-    "sha256": "8a00110b8822775b809a9799da26de26d616bb1db0e6d5228e985351219b13f8",
-    "sizeBytes": 27121355,
-    "notes": "Playback lookups are bounded and resolve faster; subtitles survive leaving the app.",
+    "versionCode": 7,
+    "versionName": "2.5",
+    "apkUrl": "https://github.com/davitigg/CibMedia/releases/download/v2.5/cibmedia-2.5.apk",
+    "sha256": "c3b047df77b9a23d73ce11854085622c622f01adfdf0b6b7a858cce770a0c5bc",
+    "sizeBytes": 27534569,
+    "notes": "VideoDb plays again after its site changed.",
     "playback": {
         "videoDb": {
             "enabled": true,
