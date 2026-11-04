@@ -1,22 +1,19 @@
 using System.Text.RegularExpressions;
 using CibMedia.Playback.Models;
-using CibMedia.Playback.Providers.VideoDb.Models;
 
 namespace CibMedia.Playback.Providers.VideoDb;
 
 internal static partial class VideoDbPlaylistParser
 {
-    private const string HlsMarker = "/cdn/hls/";
+    private const string HlsMarker = ".m3u8";
 
     private static readonly Dictionary<string, string> AudioLanguages = new(StringComparer.OrdinalIgnoreCase)
     {
-        ["ქართულად"] = PlaybackLanguages.Georgian,
-        ["ინგლისურად"] = PlaybackLanguages.English,
-        ["რუსულად"] = PlaybackLanguages.Russian
+        ["ქართული"] = PlaybackLanguages.Georgian,
+        ["English"] = PlaybackLanguages.English,
+        ["Русский"] = PlaybackLanguages.Russian
     };
 
-    // Labels arrive as an ISO 639-2 code with a track index, for example "ENG_9". Only codes for
-    // the languages the app ships are listed; anything else is dropped.
     private static readonly Dictionary<string, string> SubtitleLanguages = new(StringComparer.OrdinalIgnoreCase)
     {
         ["eng"] = PlaybackLanguages.English,
@@ -29,20 +26,31 @@ internal static partial class VideoDbPlaylistParser
     {
         if (string.IsNullOrWhiteSpace(file)) return [];
 
-        return file.Contains(HlsMarker, StringComparison.Ordinal)
+        return file.Contains(HlsMarker, StringComparison.OrdinalIgnoreCase)
             // Nothing to name it by; PlaybackSource fills the label in.
             ? [new HlsStream(file, string.Empty)]
             : ParseProgressiveStreams(file);
     }
 
-    public static IReadOnlyList<PlaybackSubtitle> ParseSubtitles(IReadOnlyList<VideoDbSubtitle>? subtitles)
+    public static IReadOnlyList<PlaybackSubtitle> ParseSubtitles(string? subtitle)
     {
-        return subtitles?
-            .Where(subtitle => !string.IsNullOrWhiteSpace(subtitle.File) && !string.IsNullOrWhiteSpace(subtitle.Label))
-            .Select(subtitle => (subtitle.Label, Language: MapSubtitleLanguage(subtitle.Label), subtitle.File))
-            .Where(subtitle => subtitle.Language is not null)
-            .Select(subtitle => new PlaybackSubtitle(subtitle.Label!.Trim(), subtitle.Language, subtitle.File!))
-            .ToList() ?? [];
+        if (string.IsNullOrWhiteSpace(subtitle)) return [];
+
+        var parsed = new List<PlaybackSubtitle>();
+
+        foreach (var track in subtitle.Split(','))
+        {
+            var match = TaggedRegex().Match(track);
+            if (!match.Success) continue;
+
+            var language = SubtitleLanguages.GetValueOrDefault(match.Groups["tag"].Value.Trim());
+            var url = match.Groups["value"].Value.Trim();
+            if (language is null || url.Length is 0) continue;
+
+            parsed.Add(new PlaybackSubtitle(PlaybackLanguages.Name(language)!, language, url));
+        }
+
+        return parsed;
     }
 
     private static List<PlaybackStream> ParseProgressiveStreams(string file)
@@ -51,13 +59,13 @@ internal static partial class VideoDbPlaylistParser
 
         foreach (var bucket in file.Split(','))
         {
-            var match = BucketRegex().Match(bucket);
+            var match = TaggedRegex().Match(bucket);
             if (!match.Success) continue;
 
-            var tag = match.Groups["quality"].Value.Trim();
+            var tag = match.Groups["tag"].Value.Trim();
             var quality = tag.Length is 0 ? null : tag;
 
-            foreach (Match pair in PairRegex().Matches(match.Groups["rest"].Value))
+            foreach (Match pair in PairRegex().Matches(match.Groups["value"].Value))
             {
                 var language = MapAudioLanguage(pair.Groups["language"].Value);
                 if (language is null) continue;
@@ -85,13 +93,6 @@ internal static partial class VideoDbPlaylistParser
         return AudioLanguages.GetValueOrDefault(label.Trim());
     }
 
-    private static string? MapSubtitleLanguage(string? label)
-    {
-        if (string.IsNullOrWhiteSpace(label)) return null;
-
-        return SubtitleLanguages.GetValueOrDefault(SubtitleIndexSuffixRegex().Replace(label.Trim(), string.Empty));
-    }
-
     private static int QualityRank(string? quality)
     {
         return quality?.ToUpperInvariant() switch
@@ -102,12 +103,9 @@ internal static partial class VideoDbPlaylistParser
         };
     }
 
-    [GeneratedRegex(@"^\[(?<quality>[^\]]+)\](?<rest>.*)$")]
-    private static partial Regex BucketRegex();
+    [GeneratedRegex(@"^\[(?<tag>[^\]]+)\](?<value>.*)$")]
+    private static partial Regex TaggedRegex();
 
     [GeneratedRegex(@"\{(?<language>[^}]*)\}(?<url>[^;]+)")]
     private static partial Regex PairRegex();
-
-    [GeneratedRegex(@"_\d+$")]
-    private static partial Regex SubtitleIndexSuffixRegex();
 }

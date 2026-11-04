@@ -14,5 +14,6 @@ internal sealed record VideoDbEntry
 
     public IReadOnlyList<VideoDbEntry>? Folder { get; init; }
 
-    public IReadOnlyList<VideoDbSubtitle>? Subtitles { get; init; }
+    // "[eng]{url},[rus]{url}".
+    public string? Subtitle { get; init; }
 }

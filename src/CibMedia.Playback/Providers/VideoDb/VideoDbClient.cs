@@ -61,7 +61,7 @@ internal sealed class VideoDbClient(HttpClient http, VideoDbOptions options, ILo
         CancellationToken cancellationToken
     )
     {
-        var url = $"https://{host}/file/play?type={name}&id={tmdbId}&name={name}&lang=ka&p=l.playlist";
+        var url = $"https://{host}/playlist.plist?type={name}&tmdb_id={tmdbId}&lang=ka";
 
         try
         {
@@ -74,9 +74,14 @@ internal sealed class VideoDbClient(HttpClient http, VideoDbOptions options, ILo
             var body = await response.Content.ReadAsStringAsync(cancellationToken);
             var entries = Deserialize(body);
 
-            // A 200 that isn't a populated array is the catalogue saying no — upstream answers
-            // misses with a plain-text notice as often as with a 404.
-            return entries is null or []
+            if (entries is null)
+            {
+                logger.VideoDbPlaylistUnreadable(host, $"{name} {tmdbId}");
+
+                return Attempt.Miss;
+            }
+
+            return entries is []
                 ? Attempt.Miss
                 : new Attempt(new VideoDbPlaylist(host, entries), null);
         }

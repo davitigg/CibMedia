@@ -106,7 +106,7 @@ internal sealed partial class VideoDbPlaybackProvider(
             Provider,
             headers,
             streams,
-            VideoDbPlaylistParser.ParseSubtitles(entry.Subtitles));
+            VideoDbPlaylistParser.ParseSubtitles(entry.Subtitle));
     }
 
     private static IEnumerable<EpisodeNode> EnumerateEpisodes(IReadOnlyList<VideoDbEntry> seasons)

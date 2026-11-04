@@ -2,7 +2,6 @@
   "videoDb": {
     "enabled": true,
     "hosts": [
-      "videodb.stream",
       "em.kinoflix.co",
       "em.filmix.stream"
     ]

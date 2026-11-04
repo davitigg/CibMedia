@@ -218,4 +218,12 @@ internal static partial class PlaybackLog
         Level = LogLevel.Warning,
         Message = "liveball {Page}: {Count} of {Total} payload(s) did not decode")]
     public static partial void LiveballPayloadsUndecoded(this ILogger logger, Uri page, int count, int total);
+
+    // The catalogue says no with a 404, so a 200 the parser cannot read is a moved endpoint or a
+    // changed shape, not a missing title.
+    [LoggerMessage(
+        EventId = 3010,
+        Level = LogLevel.Warning,
+        Message = "videodb mirror {Host} answered {Lookup} with a body the parser does not read")]
+    public static partial void VideoDbPlaylistUnreadable(this ILogger logger, string host, string lookup);
 }
