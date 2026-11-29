@@ -1,10 +1,10 @@
 {
-    "versionCode": 8,
-    "versionName": "2.6",
-    "apkUrl": "https://github.com/davitigg/CibMedia/releases/download/v2.6/cibmedia-2.6.apk",
-    "sha256": "ebd60af2b543e86f4d29d8c1538f51ac55d10e557030ce5b63df1c1465b2ae28",
-    "sizeBytes": 27591913,
-    "notes": "VideoDb titles play again through the short licensed session the site now requires.",
+    "versionCode": 9,
+    "versionName": "2.7",
+    "apkUrl": "https://github.com/davitigg/CibMedia/releases/download/v2.7/cibmedia-2.7.apk",
+    "sha256": "bb4b73415d20e9e8b0d2632745b4d2a86ca4c7315ea6d77684ca091edfee16e9",
+    "sizeBytes": 27608297,
+    "notes": "Details pages show where a title was made, and more xpass servers play.",
     "playback": {
         "videoDb": {
             "enabled": true,
