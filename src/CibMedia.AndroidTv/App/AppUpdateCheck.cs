@@ -51,7 +51,10 @@ internal sealed class AppUpdateCheck(
             log.LogInformation("playback.json replaced from the manifest; it is read next launch.");
         }
 
-        if (!manifest.ShouldOffer(InstalledVersionCode(), preferences.DeclinedVersionCode))
+        // A decline quiets the launch prompt; a viewer who asks from Settings is asking anyway.
+        var declined = force ? 0 : preferences.DeclinedVersionCode;
+
+        if (!manifest.ShouldOffer(InstalledVersionCode(), declined))
         {
             return UpdateCheckResult.UpToDate;
         }

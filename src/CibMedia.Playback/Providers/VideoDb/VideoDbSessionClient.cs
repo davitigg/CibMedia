@@ -68,7 +68,7 @@ internal sealed class VideoDbSessionClient(HttpClient http, VideoDbOptions optio
         var body = await SendAsync("ticket", request, cancellationToken);
 
         return Read("ticket", body, VideoDbHandshake.ParseTicket)
-               ?? throw new HttpRequestException($"videodb ticket for {code} carried none: {Capture(body)}");
+               ?? throw new InvalidDataException($"videodb ticket for {code} carried none: {Capture(body)}");
     }
 
     private async Task<VideoDbSession> RequestSessionAsync(
@@ -89,7 +89,8 @@ internal sealed class VideoDbSessionClient(HttpClient http, VideoDbOptions optio
     }
 
     // A 200 the parser cannot read is a changed shape or an HTML error page, and the body is the only
-    // thing that says which, so it travels with the failure.
+    // thing that says which, so it travels with the failure. Not an HttpRequestException: one with no
+    // status reads as no answer at all, which is retried, and this answer would only come back again.
     private static T Read<T>(string stage, string body, Func<string, T> parse)
     {
         try
@@ -99,7 +100,7 @@ internal sealed class VideoDbSessionClient(HttpClient http, VideoDbOptions optio
         catch (Exception exception) when (exception is JsonException or KeyNotFoundException or InvalidOperationException
                                               or FormatException or ArgumentException)
         {
-            throw new HttpRequestException($"videodb {stage} reply unreadable: {Capture(body)}", exception);
+            throw new InvalidDataException($"videodb {stage} reply unreadable: {Capture(body)}", exception);
         }
     }
 

@@ -38,11 +38,6 @@ public sealed class PlaybackActivity : Activity
     // stop must not overwrite real progress, and seeking to the end must not roll it forward.
     private static readonly TimeSpan MinimumSessionForProgress = TimeSpan.FromMinutes(2);
 
-    // A proactive renewal that blips retries this often, a few times inside the lead window, rather
-    // than giving up and letting the grant lapse into a visible stall.
-    private static readonly TimeSpan RenewRetryDelay = TimeSpan.FromSeconds(2);
-    private const int RenewAttempts = 3;
-
     // A recovery is only worth doing while reloads keep playing: a lapsed session recovers and
     // advances far past this, a stream broken for another reason reloads to the same spot. Once a
     // reload buys less than this, the stream is treated as exhausted, not merely out of session.
@@ -82,9 +77,17 @@ public sealed class PlaybackActivity : Activity
     private PlaybackSession? _liveSession;
     private readonly CancellationScope _sessionScope = new(CancellationToken.None);
 
+    // Whether the current stream's handshake gave up, which leaves no player; a pending handshake
+    // leaves none either, and must not be mistaken for one to try again.
+    private bool _sessionOpenFailed;
+
     // The position the last recovery reloaded from, so one that buys no progress is not tried again
     // forever. -1 until the current stream's first recovery.
     private long _recoveredFrom = -1;
+
+    // The title's length as this player last knew it: a recovery reload reads as unknown until its
+    // playlists load, and leaving then must still save the sitting.
+    private long _knownDurationMs;
 
     private PlaybackTitleView? _titleView;
 
@@ -166,7 +169,7 @@ public sealed class PlaybackActivity : Activity
 
         // Read off the player that is about to go: OnStart builds a new one, and Media3's own
         // record of the pick does not outlive the player that was asked for it.
-        _subtitle = SubtitleChoice.Of(_player);
+        _subtitle = CurrentSubtitle();
         ReleasePlayer();
 
         base.OnStop();
@@ -317,7 +320,13 @@ public sealed class PlaybackActivity : Activity
 
         var picked = await ControllerMenu.ChooseAsync(_playerView, _providerButton, names, current).ConfigureAwait(true);
 
-        if (picked is not { } index || index == current) return;
+        if (picked is not { } index) return;
+
+        if (index == current)
+        {
+            RetryFailedOpen();
+            return;
+        }
 
         // The tried labels belong to the provider being left; another provider's streams have
         // earned none of them.
@@ -336,14 +345,32 @@ public sealed class PlaybackActivity : Activity
 
         var picked = await ControllerMenu.ChooseAsync(_playerView, _streamsButton, labels, current).ConfigureAwait(true);
 
-        if (picked is { } index && index != current) Replace(stream.ChooseStream(labels[index]));
+        if (picked is not { } index) return;
+
+        if (index == current)
+            RetryFailedOpen();
+        else
+            Replace(stream.ChooseStream(labels[index]));
+    }
+
+    // Picking what is already playing changes nothing, but a session that failed to open leaves no
+    // player, and picking it again is how it is tried again. It is the same stream, so it is started
+    // rather than replaced, and the subtitle the viewer had on it still stands.
+    private void RetryFailedOpen()
+    {
+        if (!_sessionOpenFailed) return;
+
+        _failed.Clear();
+        StartPlayerIfReady();
     }
 
     // ExoPlayer has no notion of the same title from another file, so a switch is a new media
     // item started where the old one was. Progress is saved first: the session clock restarts
-    // with the player, and a long sitting must not be lost to a switch. The view gets the new
-    // player before the old one is released: clearing it first hides the controls, and Media3
-    // moves focus to Play whenever it shows them again.
+    // with the player, and a long sitting must not be lost to a switch. A stream that starts at
+    // once reaches the view before the old player is released: clearing the view hides the
+    // controls, and Media3 moves focus to Play whenever it shows them again. A session stream has
+    // no player until its handshake answers, so the view is cleared instead of left holding, and
+    // taking keys for, a released one; its controls come back on Play.
     private void Replace(PlayableStream next)
     {
         if (IsFinishing) return;
@@ -355,6 +382,8 @@ public sealed class PlaybackActivity : Activity
         SetStream(next with { ResumePositionMs = _stream?.ResumePositionMs ?? next.ResumePositionMs });
         StartPlayerIfReady();
 
+        if (_player is null && _playerView is not null) _playerView.Player = null;
+
         previous?.Release();
     }
 
@@ -362,6 +391,8 @@ public sealed class PlaybackActivity : Activity
     private void StartPlayerIfReady()
     {
         if (!_onScreen || _player is not null || _stream is null) return;
+
+        _sessionOpenFailed = false;
 
         if (Sessions.Owns(_stream.Current.Url))
             _ = RunSessionAsync(_stream);
@@ -388,7 +419,10 @@ public sealed class PlaybackActivity : Activity
         }
         catch
         {
-            if (!token.IsCancellationRequested) HandleStreamFailed(resolvable: true);
+            if (token.IsCancellationRequested) return;
+
+            _sessionOpenFailed = true;
+            HandleStreamFailed(resolvable: true);
             return;
         }
 
@@ -415,12 +449,9 @@ public sealed class PlaybackActivity : Activity
                 await Task.Delay(session.RenewIn, token).ConfigureAwait(true);
                 if (token.IsCancellationRequested || _player is null) return;
 
-                // Null only once the lead window's retries are spent: the session then lapses at the
-                // segment layer and OnPlaybackFailed recovers from there.
-                if (await RenewWithRetryAsync(session, token).ConfigureAwait(true) is not { } renewed) return;
+                session = await Sessions.RenewAsync(session, token).ConfigureAwait(true);
                 if (token.IsCancellationRequested || _player is null) return;
 
-                session = renewed;
                 _liveSession = session;
             }
         }
@@ -428,30 +459,11 @@ public sealed class PlaybackActivity : Activity
         catch (Exception) when (token.IsCancellationRequested)
         {
         }
-    }
-
-    // A transient blip must not kill proactive renewal for the rest of the title: retry inside the
-    // lead window before the grant actually lapses. Cancellation stops it; exhausting the attempts
-    // returns null and leaves the session to lapse into a recovery.
-    private static async Task<PlaybackSession?> RenewWithRetryAsync(PlaybackSession session, CancellationToken token)
-    {
-        for (var attempt = 0; attempt < RenewAttempts; attempt++)
+        // The session then lapses at the segment layer, and OnPlaybackFailed recovers it from there.
+        catch (Exception exception)
         {
-            try
-            {
-                return await Sessions.RenewAsync(session, token).ConfigureAwait(true);
-            }
-            // A timeout is a cancellation too, but with this token live it is the blip being retried.
-            catch (Exception exception) when (!token.IsCancellationRequested)
-            {
-                Log.Warn(LogTag, $"Session renewal {attempt + 1} of {RenewAttempts} failed: {Brief(exception)}");
-                await Task.Delay(RenewRetryDelay, token).ConfigureAwait(true);
-            }
+            Log.Warn(LogTag, $"Session renewal failed; the session lapses into the recovery path: {Brief(exception)}");
         }
-
-        Log.Warn(LogTag, "Session renewal gave up; the session lapses into the recovery path.");
-
-        return null;
     }
 
     private enum SessionRecovery
@@ -519,11 +531,11 @@ public sealed class PlaybackActivity : Activity
         if (_player is not { } player) return;
 
         var position = player.CurrentPosition;
+        if (player.Duration > 0) _knownDurationMs = player.Duration;
 
         // Read before the item goes: OnTracksChanged hands the new one this pick, and the last OnStop's
-        // would bring back a choice the viewer has since changed. A pick this player has not been
-        // given yet is still the viewer's, and its tracks cannot show it.
-        if (_subtitle is null || _subtitleApplied) _subtitle = SubtitleChoice.Of(player);
+        // would bring back a choice the viewer has since changed.
+        _subtitle = CurrentSubtitle();
         _subtitleApplied = false;
         player.SetMediaItem(BuildMediaItem(session.PlayUrl, isHls: true, session.Subtitles), position > 0 ? position : 0);
         player.Prepare();
@@ -583,6 +595,7 @@ public sealed class PlaybackActivity : Activity
 
         _progressSaved = false;
         _playbackStartedAt = DateTimeOffset.UtcNow;
+        _knownDurationMs = 0;
     }
 
     private static MediaItem BuildMediaItem(string url, bool isHls, IReadOnlyList<Subtitle> subtitles)
@@ -592,6 +605,13 @@ public sealed class PlaybackActivity : Activity
             .SetMimeType(isHls ? MimeTypes.ApplicationM3u8 : null)!
             .SetSubtitleConfigurations(SubtitleTracks.For(subtitles))!
             .Build()!;
+    }
+
+    // The viewer's pick as it stands. A pick no player has been given yet, with no player up or before
+    // its tracks load, is still the viewer's, and the player cannot show it.
+    private SubtitleChoice? CurrentSubtitle()
+    {
+        return _player is not null && (_subtitle is null || _subtitleApplied) ? SubtitleChoice.Of(_player) : _subtitle;
     }
 
     // The first chance to hand a new player the pick the last one was carrying: a track can only
@@ -736,9 +756,9 @@ public sealed class PlaybackActivity : Activity
             Strings.Format(this, ResourceConstant.String.playback_provider_failed, playing.Source.Provider),
             ToastLength.Long);
 
-        // One provider has nothing left to try, but another may still play this. The player stays
-        // up on its stopped frame with the controls shown, so Provider is one press away; closing
-        // would throw away a source the viewer never got to choose.
+        // One provider has nothing left to try, but another may still play this. The controls stay
+        // shown, over the stopped frame or over black when a session never opened, so Provider is
+        // one press away; closing would throw away a source the viewer never got to choose.
         if (playing.Providers.Count > 1)
         {
             _playerView?.ShowController();
@@ -764,7 +784,7 @@ public sealed class PlaybackActivity : Activity
         if (_stream is not { IsLive: false }) return;
         if (DateTimeOffset.UtcNow - _playbackStartedAt.Value < MinimumSessionForProgress) return;
 
-        var duration = _player.Duration;
+        var duration = _player.Duration > 0 ? _player.Duration : _knownDurationMs;
         var position = _player.CurrentPosition;
 
         if (duration <= 0) return;

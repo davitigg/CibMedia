@@ -97,13 +97,15 @@ apk moves only when `release.ps1` runs:
 ```
 
 That bumps `versionCode`, builds signed Release, hashes the apk, rewrites `manifest.json`,
-creates the GitHub release and pushes. It refuses to run without `keystore/signing.props`:
+publishes the apk as a GitHub release, and only then pushes `main`, so no box is offered an apk
+it cannot download yet. It refuses to run without `keystore/signing.props`:
 every published build carries the same signing key, and one signed with another cannot install
 over an installed app.
 
 A box offers the release at its next launch and installs nothing without an answer. What it
-downloads is checked against the published sha256 before the installer sees it, and a version
-turned down is not offered again until a newer one is published. Installing needs the box to
+downloads is checked against the published sha256 before the installer sees it. A version turned
+down is not offered at launch again until a newer one is published, but Settings > Software
+update still offers it. Installing needs the box to
 have granted CibMedia "install unknown apps" once, which Android asks for on the first attempt.
 
 ## Where streams come from
