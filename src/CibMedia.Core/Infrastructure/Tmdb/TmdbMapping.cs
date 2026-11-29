@@ -15,6 +15,7 @@ namespace CibMedia.Core.Infrastructure.Tmdb;
 internal static class TmdbMapping
 {
     private const int MaxCast = 20;
+    private const int MaxCountries = 2;
 
     // Multi-search and all-trending are mixed arrays. People are dropped; TMDb has no
     // parameter to exclude them, so the paging counts stay as reported.
@@ -81,6 +82,7 @@ internal static class TmdbMapping
             Blank(movie.Tagline),
             Blank(movie.Overview),
             movie.ReleaseDate?.Year,
+            Countries(movie.ProductionCountries),
             movie.Runtime,
             Rating(movie.VoteAverage),
             Certification(movie),
@@ -100,6 +102,7 @@ internal static class TmdbMapping
             Blank(show.Tagline),
             Blank(show.Overview),
             show.FirstAirDate?.Year,
+            Countries(show.ProductionCountries),
             Rating(show.VoteAverage),
             Certification(show),
             [.. (show.Genres ?? []).Select(g => new GenreRef(g.Id, g.Name ?? string.Empty))],
@@ -212,6 +215,23 @@ internal static class TmdbMapping
             .Rating is { Length: > 0 } rating
             ? rating
             : null;
+    }
+
+    // Production countries rather than origin_country: they are what IMDb means by a title's
+    // country, while TMDb's origin_country is where it was first released.
+    private static string? Countries(IReadOnlyList<ProductionCountry>? production)
+    {
+        return Blank(string.Join(", ", (production ?? [])
+            .DistinctBy(c => c.Iso_3166_1)
+            .Select(CountryName)
+            .Where(name => !string.IsNullOrWhiteSpace(name))
+            .Take(MaxCountries)));
+    }
+
+    // TMDb's English name for the US is "United States of America", too long for the meta line.
+    private static string? CountryName(ProductionCountry country)
+    {
+        return country.Iso_3166_1 == "US" ? "USA" : country.Name;
     }
 
     // English first, then language-neutral; TMDb often carries a dozen.

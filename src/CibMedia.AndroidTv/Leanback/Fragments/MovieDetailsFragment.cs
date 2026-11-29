@@ -121,6 +121,7 @@ public sealed class MovieDetailsFragment : DetailsFragmentBase
             RequireContext(),
             GenreLine(movie.Genres),
             movie.Year?.ToString(),
+            movie.Countries,
             movie.RuntimeText,
             MetaText.Rating(movie.Rating),
             movie.Certification);

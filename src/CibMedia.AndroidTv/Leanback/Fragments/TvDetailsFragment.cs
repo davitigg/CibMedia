@@ -267,6 +267,7 @@ public sealed class TvDetailsFragment : DetailsFragmentBase
             RequireContext(),
             GenreLine(show.Genres),
             show.FirstAirYear?.ToString(),
+            show.Countries,
             MetaText.Rating(show.Rating),
             show.Certification);
     }

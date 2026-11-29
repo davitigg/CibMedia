@@ -6,6 +6,7 @@ public sealed record TvShowDetails(
     string? Tagline,
     string? Overview,
     int? FirstAirYear,
+    string? Countries,
     double? Rating,
     string? Certification,
     IReadOnlyList<GenreRef> Genres,

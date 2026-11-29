@@ -91,6 +91,7 @@ public sealed class FakeCatalog(TimeSpan? delay = null) : ICatalog
             "A cartographer retracing a route her father never finished finds the map is "
             + "redrawing itself faster than she can follow it.",
             2024,
+            "USA",
             131,
             8.4,
             "PG-13",
@@ -114,6 +115,7 @@ public sealed class FakeCatalog(TimeSpan? delay = null) : ICatalog
             "The signal was never noise.",
             "A coastal relay station picks up a broadcast that has not been transmitted yet.",
             2019,
+            "UK",
             8.1,
             "TV-MA",
             [new GenreRef(3, "Drama"), new GenreRef(5, "Thriller")],

@@ -6,6 +6,7 @@ public sealed record MovieDetails(
     string? Tagline,
     string? Overview,
     int? Year,
+    string? Countries,
     int? RuntimeMinutes,
     double? Rating,
     string? Certification,
