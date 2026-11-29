@@ -1,7 +1,11 @@
 using CibMedia.Playback.Logging;
+using System.Buffers.Binary;
 using System.Net;
 using System.Net.Http.Headers;
+using System.Security.Cryptography;
+using System.Text;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using CibMedia.Playback.Models;
 using CibMedia.Playback.Providers.Xpass.Models;
 
@@ -9,12 +13,17 @@ namespace CibMedia.Playback.Providers.Xpass;
 
 // Turns the server list into streams the head can play. Many xpass servers append the MPEG-TS to a
 // complete 1x1 PNG and rely on the embed's service worker to strip it; the head's
-// PngWrappedDataSource does the same, so a wrapped segment counts as carried. What is read is the
-// candidate's first segment either way — a server offering neither shape is not offered.
-internal sealed class XpassStreamResolver(HttpClient http, XpassOptions options, ILogger<XpassStreamResolver> logger)
+// PngWrappedDataSource does the same, so a wrapped segment counts as carried. Others encrypt each
+// segment with HLS AES-128, which ExoPlayer decrypts itself, so the check reads those through the
+// playlist's key. What is read is the candidate's first segment either way — a server whose
+// segment is none of these shapes is not offered.
+internal sealed partial class XpassStreamResolver(HttpClient http, XpassOptions options, ILogger<XpassStreamResolver> logger)
 {
     private const byte TransportStreamSync = 0x47;
     private const int TransportStreamPacket = 188;
+    private const int AesBlock = 16;
+    private const string KeyTag = "#EXT-X-KEY:";
+    private const string MediaSequenceTag = "#EXT-X-MEDIA-SEQUENCE:";
 
     // Two consecutive sync bytes rule out a text body that happens to start with 'G'. The wrapper
     // is read on top of them: the longest measured runs to 941 bytes, and the allowance is well
@@ -273,9 +282,63 @@ internal sealed class XpassStreamResolver(HttpClient http, XpassOptions options,
         var segment = FirstUri(media);
         if (segment is null) return false;
 
-        var head = await ReadPrefixAsync(new Uri(mediaUri, segment), TransportStreamProbeLength, cancellationToken);
+        var headTask = ReadPrefixAsync(new Uri(mediaUri, segment), TransportStreamProbeLength, cancellationToken);
 
-        return CarriesTransportStream(head);
+        if (KeyOfFirstSegment(media) is not { } encryption) return CarriesTransportStream(await headTask);
+
+        var keyTask = GetBytesAsync(new Uri(mediaUri, encryption.KeyUri), cancellationToken);
+        await Task.WhenAll(headTask, keyTask);
+
+        return keyTask.Result.Length is AesBlock
+               && CarriesTransportStream(Decrypt(headTask.Result, keyTask.Result, encryption.Iv));
+    }
+
+    // The key in force for the first segment is the last EXT-X-KEY ahead of it. Only AES-128 hides
+    // the whole segment: SAMPLE-AES leaves the TS packet headers in the clear, so it is checked as
+    // it stands.
+    private static SegmentKey? KeyOfFirstSegment(string playlist)
+    {
+        var sequence = 0L;
+        string? attributes = null;
+
+        foreach (var raw in playlist.AsSpan().EnumerateLines())
+        {
+            var line = raw.Trim();
+            if (line.Length is 0) continue;
+            if (line[0] != '#') break;
+
+            if (line.StartsWith(MediaSequenceTag, StringComparison.Ordinal))
+                _ = long.TryParse(line[MediaSequenceTag.Length..], out sequence);
+            else if (line.StartsWith(KeyTag, StringComparison.Ordinal))
+                attributes = line[KeyTag.Length..].ToString();
+        }
+
+        if (attributes is null || KeyMethodRegex().Match(attributes).Groups[1].Value != "AES-128") return null;
+
+        var keyUri = KeyUriRegex().Match(attributes).Groups[1].Value;
+        if (keyUri.Length is 0) return null;
+
+        return new SegmentKey(keyUri, IvFor(KeyIvRegex().Match(attributes).Groups[1].Value, sequence));
+    }
+
+    // With no IV attribute, RFC 8216 makes the segment's media sequence number the IV, big-endian.
+    private static byte[] IvFor(string hex, long sequence)
+    {
+        if (hex.Length is > 0 and <= AesBlock * 2) return Convert.FromHexString(hex.PadLeft(AesBlock * 2, '0'));
+
+        var iv = new byte[AesBlock];
+        BinaryPrimitives.WriteInt64BigEndian(iv.AsSpan(AesBlock - sizeof(long)), sequence);
+
+        return iv;
+    }
+
+    // The prefix ends mid-segment, so it is cut to whole blocks and read without padding.
+    private static byte[] Decrypt(byte[] head, byte[] key, byte[] iv)
+    {
+        using var aes = Aes.Create();
+        aes.Key = key;
+
+        return aes.DecryptCbc(head.AsSpan(0, head.Length - head.Length % AesBlock), iv, PaddingMode.None);
     }
 
     private static bool CarriesTransportStream(ReadOnlySpan<byte> head)
@@ -311,12 +374,17 @@ internal sealed class XpassStreamResolver(HttpClient http, XpassOptions options,
 
     private async Task<string> GetStringAsync(Uri uri, CancellationToken cancellationToken)
     {
+        return Encoding.UTF8.GetString(await GetBytesAsync(uri, cancellationToken));
+    }
+
+    private async Task<byte[]> GetBytesAsync(Uri uri, CancellationToken cancellationToken)
+    {
         using var hop = StartHop(cancellationToken);
         using var request = NewRequest(uri);
         using var response = await http.SendAsync(request, hop.Token);
         response.EnsureSuccessStatusCode();
 
-        return await response.Content.ReadAsStringAsync(hop.Token);
+        return await response.Content.ReadAsByteArrayAsync(hop.Token);
     }
 
     // Reads only the leading bytes: segments run to hundreds of kilobytes and the verdict is in the
@@ -349,6 +417,17 @@ internal sealed class XpassStreamResolver(HttpClient http, XpassOptions options,
     private sealed record Candidate(XpassServer Server, string Label, int Place);
 
     private sealed record Probe(Candidate Candidate, PlaybackStream? Stream);
+
+    private sealed record SegmentKey(string KeyUri, byte[] Iv);
+
+    [GeneratedRegex(@"(?:^|,)METHOD=([^,]*)")]
+    private static partial Regex KeyMethodRegex();
+
+    [GeneratedRegex(@"(?:^|,)URI=""([^""]*)""")]
+    private static partial Regex KeyUriRegex();
+
+    [GeneratedRegex(@"(?:^|,)IV=0[xX]([0-9A-Fa-f]+)")]
+    private static partial Regex KeyIvRegex();
 
     private HttpRequestMessage NewRequest(Uri uri)
     {

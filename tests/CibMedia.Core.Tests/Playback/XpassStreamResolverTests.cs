@@ -1,4 +1,5 @@
 using System.Net;
+using System.Security.Cryptography;
 using System.Text;
 using CibMedia.Playback.Providers.Xpass;
 using CibMedia.Playback.Providers.Xpass.Models;
@@ -140,6 +141,32 @@ public sealed class XpassStreamResolverTests
         Assert.Empty(streams);
     }
 
+    // ExoPlayer decrypts HLS AES-128 itself, so a segment that reads as transport stream under the
+    // playlist's key is carried, whether the IV is stated or taken from the media sequence.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Carries_an_aes_128_segment_that_decrypts_to_transport_stream(bool statesIv)
+    {
+        var upstream = new FakeUpstream();
+        upstream.PlaysEncrypted("LUL 2", statesIv);
+
+        var streams = await Resolve(upstream, Named("LUL 2"));
+
+        Assert.Equal(["LUL 2"], streams.Select(stream => stream.Label));
+    }
+
+    [Fact]
+    public async Task Carries_nothing_from_an_aes_128_segment_the_key_does_not_open()
+    {
+        var upstream = new FakeUpstream();
+        upstream.PlaysEncrypted("LUL 2", statesIv: false, servesWrongKey: true);
+
+        var streams = await Resolve(upstream, Named("LUL 2"));
+
+        Assert.Empty(streams);
+    }
+
     // The sentinel a server answers with for a title it does not hold: no master, no hops chasing one.
     [Fact]
     public async Task Spends_no_hop_on_a_server_that_answers_with_the_missing_file()
@@ -176,11 +203,19 @@ public sealed class XpassStreamResolverTests
     // else 404s, which is what a server holding no encode for the episode does.
     private sealed class FakeUpstream : HttpMessageHandler
     {
+        private const string CdnOrigin = "https://cdn.example/";
+        private const byte MediaSequence = 7;
+
+        private static readonly byte[] Key = Enumerable.Range(1, 16).Select(value => (byte)value).ToArray();
+        private static readonly byte[] WrongKey = Enumerable.Range(101, 16).Select(value => (byte)value).ToArray();
+        private static readonly byte[] StatedIv = Enumerable.Range(201, 16).Select(value => (byte)value).ToArray();
+
         private readonly HashSet<string> _playing = [];
         private readonly HashSet<string> _missing = [];
         private readonly HashSet<string> _wrapped = [];
         private readonly HashSet<string> _hollow = [];
         private readonly HashSet<string> _held = [];
+        private readonly Dictionary<string, (bool StatesIv, bool ServesWrongKey)> _encrypted = [];
         private readonly List<string> _asked = [];
         private readonly List<string> _fetched = [];
         private readonly TaskCompletionSource _release = new();
@@ -200,6 +235,12 @@ public sealed class XpassStreamResolverTests
             _wrapped.Add(server);
 
             if (!carriesTransportStream) _hollow.Add(server);
+        }
+
+        public void PlaysEncrypted(string server, bool statesIv, bool servesWrongKey = false)
+        {
+            _playing.Add(server);
+            _encrypted[server] = (statesIv, servesWrongKey);
         }
 
         public void Missing(string server) => _missing.Add(server);
@@ -238,16 +279,27 @@ public sealed class XpassStreamResolverTests
                 return Text($@"[{{""sources"":[{{""file"":""https://cdn.example/{server}/master.m3u8""}}]}}]");
             }
 
+            var cdnServer = url.StartsWith(CdnOrigin, StringComparison.Ordinal)
+                ? url[CdnOrigin.Length..].Split('/')[0]
+                : "";
+            var encrypted = _encrypted.TryGetValue(cdnServer, out var encryption);
+
             if (url.EndsWith("master.m3u8", StringComparison.Ordinal))
-                return Text("#EXTM3U\n#EXTINF:6,\nsegment.ts\n");
+                return Text(encrypted ? EncryptedPlaylist(encryption.StatesIv) : "#EXTM3U\n#EXTINF:6,\nsegment.ts\n");
+
+            if (url.EndsWith("encryption.key", StringComparison.Ordinal))
+                return new HttpResponseMessage(HttpStatusCode.OK)
+                {
+                    Content = new ByteArrayContent(encryption.ServesWrongKey ? WrongKey : Key)
+                };
 
             if (url.EndsWith("segment.ts", StringComparison.Ordinal))
             {
-                var server = url["https://cdn.example/".Length..].Split('/')[0];
+                var segment = Segment(_wrapped.Contains(cdnServer), _hollow.Contains(cdnServer));
 
                 return new HttpResponseMessage(HttpStatusCode.PartialContent)
                 {
-                    Content = new ByteArrayContent(Segment(_wrapped.Contains(server), _hollow.Contains(server)))
+                    Content = new ByteArrayContent(encrypted ? Encrypt(segment, encryption.StatesIv) : segment)
                 };
             }
 
@@ -287,6 +339,28 @@ public sealed class XpassStreamResolverTests
             if (hollow) return png;
 
             return wrapped ? [.. png, .. packets] : packets;
+        }
+
+        // Shaped like a LUL media playlist: the key is named by URI, and with no IV attribute the
+        // first segment's sequence number stands in for one.
+        private static string EncryptedPlaylist(bool statesIv)
+        {
+            var iv = statesIv ? $",IV=0x{Convert.ToHexString(StatedIv)}" : "";
+
+            return $"#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"encryption.key\"{iv}\n"
+                   + $"#EXT-X-MEDIA-SEQUENCE:{MediaSequence}\n#EXTINF:6,\nsegment.ts\n";
+        }
+
+        private static byte[] Encrypt(byte[] segment, bool statesIv)
+        {
+            var iv = new byte[16];
+            if (statesIv) StatedIv.CopyTo(iv, 0);
+            else iv[15] = MediaSequence;
+
+            using var aes = Aes.Create();
+            aes.Key = Key;
+
+            return aes.EncryptCbc(segment, iv);
         }
 
         private static HttpResponseMessage Text(string body)
