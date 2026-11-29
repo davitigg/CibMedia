@@ -4,7 +4,9 @@
     "hosts": [
       "em.kinoflix.co",
       "em.filmix.stream"
-    ]
+    ],
+    "sessionHost": "em.kinoflix.tv",
+    "embedOrigin": "https://em.kinoflix.co"
   },
   "xpass": {
     "enabled": true,

@@ -16,6 +16,12 @@ public sealed record PlaybackOptions
 
         // Mirrors of one catalogue, raced in order.
         public IReadOnlyList<string> Hosts { get; init; } = [];
+
+        // Serves the licence handshake a gated stream needs; not one of the mirrors.
+        public string SessionHost { get; init; } = "";
+
+        // The origin the session host's ticket check accepts.
+        public string EmbedOrigin { get; init; } = "";
     }
 
     public sealed record XpassSettings

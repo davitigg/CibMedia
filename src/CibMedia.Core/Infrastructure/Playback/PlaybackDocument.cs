@@ -11,20 +11,35 @@ public static class PlaybackDocument
 {
     public static bool IsUsable(string json)
     {
+        return Refusal(json) is null;
+    }
+
+    // Why that registration would refuse the document, naming the field where it can; null when it
+    // would not.
+    public static string? Refusal(string json)
+    {
         try
         {
             if (JsonSerializer.Deserialize<PlaybackOptions>(json, JsonSerializerOptions.Web) is not { } options)
             {
-                return false;
+                return "the document is empty.";
             }
 
             new ServiceCollection().AddPlayback(options);
 
-            return true;
+            return null;
         }
         catch (Exception exception) when (exception is JsonException or InvalidOperationException)
         {
-            return false;
+            return exception.Message;
         }
+    }
+
+    // The updater proved the fetched document against the build that fetched it, and an upgrade
+    // replaces that build: a field the new one requires would stop it at launch, before its updater
+    // could write a document that carries the field. So launch proves it again.
+    public static string Choose(string? fetched, string shipped)
+    {
+        return fetched is not null && IsUsable(fetched) ? fetched : shipped;
     }
 }

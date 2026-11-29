@@ -32,7 +32,13 @@ public sealed class LocalPlaybackCacheTests
         services.AddLogging();
         services.AddPlayback(new PlaybackOptions
         {
-            VideoDb = new PlaybackOptions.VideoDbSettings { Enabled = true, Hosts = ["videodb.test"] },
+            VideoDb = new PlaybackOptions.VideoDbSettings
+            {
+                Enabled = true,
+                Hosts = ["videodb.test"],
+                SessionHost = "session.test",
+                EmbedOrigin = "https://embed.test"
+            },
             Xpass = new PlaybackOptions.XpassSettings { PlayerHost = "player.test", SubtitleHost = "subs.test" },
             Liveball = new PlaybackOptions.LiveballSettings
             {

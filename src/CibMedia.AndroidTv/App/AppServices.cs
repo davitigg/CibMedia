@@ -91,6 +91,7 @@ public static class AppServices
         services.AddSingleton<IImageLoader>(_ => new GlideImageLoader(context));
         services.AddSingleton<IPlaybackHistory>(_ => new PreferencesPlaybackHistory(context));
         services.AddSingleton<IStreamProvider>(sp => ActivatorUtilities.CreateInstance<LocalStreamProvider>(sp));
+        services.AddSingleton<IPlaybackSessions>(sp => ActivatorUtilities.CreateInstance<VideoDbSessionGateway>(sp));
         services.AddSingleton<WatchHistoryRecorder>();
 
         services.AddSingleton<IRemotePlaySwitch>(_ => new PreferencesRemotePlaySwitch(context));

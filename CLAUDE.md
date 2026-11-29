@@ -67,11 +67,13 @@ page to streams and references neither Android nor Core; `CibMedia.AndroidTv` is
   the resolvers keep. Adapters under `Tv/Platform` translate; they do not decide.
 - **Configuration arrives as a document.** `playback.json` ships as an APK asset and is read from
   `filesDir` when something has written one there, whole rather than merged. `AddPlayback`
-  validates it as it registers, so a document that is not one fails the app at launch.
-- **A fetched document is proved before it is kept.** `PlaybackDocument.IsUsable` runs the
-  registration the next launch runs, and `PlaybackConfig.Write` moves the file into place only
-  after that. A box the config stops from launching cannot run the updater that would correct it,
-  so no weaker check will do.
+  validates it as it registers, so a shipped document that is not one fails the app at launch.
+- **A fetched document is proved before it is kept, and again before it is read.**
+  `PlaybackConfig.Write` moves the file into place only after `PlaybackDocument.IsUsable` has run
+  the registration against it. An upgrade replaces the build that ran it, so launch reads through
+  `PlaybackDocument.Choose`, which takes the shipped document over a fetched one this build
+  refuses. A box the config stops from launching cannot run the updater that would correct it, so
+  no weaker check will do.
 - **`manifest.json` carries config and names an apk; it is not one.** `versionCode` decides
   whether a release is offered, and the `playback` block is written on every launch that reads
   it — so retuning hosts is a commit to `manifest.json` and never a release. A manifest with no

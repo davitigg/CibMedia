@@ -95,10 +95,15 @@ internal sealed partial class VideoDbPlaybackProvider(
         var streams = VideoDbPlaylistParser.ParseStreams(entry.File);
         if (streams.Count is 0) return null;
 
-        // Only an embed origin is accepted as Referer; a ge.movie one is rejected outright.
+        // A session stream plays from a grant the box mints, carrying the grant's own headers and
+        // subtitles — so the load-bearing choice here is dropping the dead cdn3 playlist subtitles;
+        // its Referer is the embed origin only for a coherent debug view and is never read at play.
+        // A direct stream keeps the raced mirror as its Referer and its real subtitles.
+        var session = streams[0] is HlsStream hls && VideoDbSessionUri.IsSession(hls.Url);
+
         var headers = new Dictionary<string, string>
         {
-            ["Referer"] = $"https://{host}/",
+            ["Referer"] = session ? $"{options.EmbedOrigin}/" : $"https://{host}/",
             ["User-Agent"] = BrowserUserAgent.Value
         };
 
@@ -106,7 +111,7 @@ internal sealed partial class VideoDbPlaybackProvider(
             Provider,
             headers,
             streams,
-            VideoDbPlaylistParser.ParseSubtitles(entry.Subtitle));
+            session ? [] : VideoDbPlaylistParser.ParseSubtitles(entry.Subtitle));
     }
 
     private static IEnumerable<EpisodeNode> EnumerateEpisodes(IReadOnlyList<VideoDbEntry> seasons)

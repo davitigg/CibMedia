@@ -39,6 +39,12 @@ internal static partial class PlaybackLog
         Message = "liveball {Page}: nothing on air ({ElapsedMs}ms)")]
     public static partial void LiveballDark(this ILogger logger, Uri page, long elapsedMs);
 
+    [LoggerMessage(
+        EventId = 1006,
+        Level = LogLevel.Information,
+        Message = "videodb session for {Code} opened as {SessionId}, renewing in {RenewIn}")]
+    public static partial void VideoDbSessionOpened(this ILogger logger, string code, string sessionId, TimeSpan renewIn);
+
     // The status alone does not say which rule the address broke.
     [LoggerMessage(
         EventId = 1005,
@@ -226,4 +232,20 @@ internal static partial class PlaybackLog
         Level = LogLevel.Warning,
         Message = "videodb mirror {Host} answered {Lookup} with a body the parser does not read")]
     public static partial void VideoDbPlaylistUnreadable(this ILogger logger, string host, string lookup);
+
+    // The session handshake refusing is how its shape or rules changing first shows: the body is the
+    // only thing that says which. Logged on refusal only, so a playing box stays quiet.
+    [LoggerMessage(
+        EventId = 3011,
+        Level = LogLevel.Warning,
+        Message = "videodb {Stage} refused with {Status}: {Body}")]
+    public static partial void VideoDbHandshakeRefused(this ILogger logger, string stage, int status, string body);
+
+    // Everything that stops a handshake short of a refusal: a timeout, TLS, DNS, a reply the parser
+    // cannot read. The exception carries the inner cause, and for a parse failure the body.
+    [LoggerMessage(
+        EventId = 3012,
+        Level = LogLevel.Warning,
+        Message = "videodb {Stage} failed")]
+    public static partial void VideoDbSessionFailed(this ILogger logger, string stage, Exception exception);
 }

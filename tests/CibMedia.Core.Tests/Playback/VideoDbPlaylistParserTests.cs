@@ -8,7 +8,11 @@ namespace CibMedia.Core.Tests.Playback;
 
 public sealed class VideoDbPlaylistParserTests
 {
-    private const string Hls = "https://cdn3-videodb.online/hls/down/9a30244aa415448b45373984e270f145";
+    private const string Code = "cbfa7f87bb3723a1";
+
+    private const string Hls = $"https://cdn3-videodb.online/vdb-stream/v2/{Code}";
+
+    private const string Sentinel = $"videodb-session://{Code}?quality=start";
 
     private const string HlsMovie =
         $$"""
@@ -22,14 +26,14 @@ public sealed class VideoDbPlaylistParserTests
         $"[HD]{{ქართული}}{Mp4}/Inception_GEO_HD.mp4;{{Русский}}{Mp4}/Inception_RUS_HD.mp4;{{English}}{Mp4}/Inception_ENG_HD.mp4";
 
     [Fact]
-    public void Reads_an_hls_master_as_one_stream_with_its_subtitles()
+    public void Mints_a_session_sentinel_for_a_gated_hls_master_and_reads_its_subtitles()
     {
         var entry = Assert.Single(JsonSerializer.Deserialize<List<VideoDbEntry>>(HlsMovie, JsonSerializerOptions.Web)!);
 
         var stream = Assert.IsType<HlsStream>(Assert.Single(VideoDbPlaylistParser.ParseStreams(entry.File)));
         var subtitles = VideoDbPlaylistParser.ParseSubtitles(entry.Subtitle);
 
-        Assert.Equal($"{Hls}/master.m3u8", stream.Url);
+        Assert.Equal(Sentinel, stream.Url);
         Assert.Equal(
             [
                 new PlaybackSubtitle("English", "en", $"{Hls}/Subtitles/subtitle_eng_4.vtt"),

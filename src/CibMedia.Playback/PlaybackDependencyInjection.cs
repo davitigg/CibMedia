@@ -46,6 +46,37 @@ public static class PlaybackDependencyInjection
         ];
     }
 
+    // Both become parts of urls the handshake builds by hand, so a value that only looks right would
+    // fail every gated title at play time instead of here, where a fetched document is refused.
+    private static string RequiredHost(string value, string name)
+    {
+        // An IPv6 literal is left out: it would need brackets inside a url.
+        return Uri.CheckHostName(Required(value, name)) is UriHostNameType.Dns or UriHostNameType.IPv4
+            ? value
+            : throw new InvalidOperationException($"{name} must be a bare host, not '{value}'.");
+    }
+
+    private static string RequiredHttpsOrigin(string value, string name)
+    {
+        return Uri.TryCreate(Required(value, name), UriKind.Absolute, out var origin)
+               && origin.Scheme == Uri.UriSchemeHttps
+               && origin.UserInfo.Length == 0
+               && origin.GetLeftPart(UriPartial.Authority) == value
+            ? value
+            : throw new InvalidOperationException($"{name} must be an https origin such as https://example.com, not '{value}'.");
+    }
+
+    // Cloudflare scores the connection, not only the request: .NET's HTTP/2 handshake is
+    // fingerprinted and challenged where the same request over 1.1 is served, and the Accept
+    // headers of a page load are part of what passes.
+    private static void CloudflareFrontedConnection(HttpClient client)
+    {
+        client.DefaultRequestHeaders.Accept.ParseAdd("*/*");
+        client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
+        client.DefaultRequestVersion = HttpVersion.Version11;
+        client.DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
+    }
+
     extension(IServiceCollection services)
     {
         public IServiceCollection AddPlayback(PlaybackOptions options)
@@ -83,9 +114,20 @@ public static class PlaybackDependencyInjection
             services.AddSingleton(
                 new VideoDbOptions(
                     options.VideoDb.Enabled,
-                    RequiredList(options.VideoDb.Hosts, "videoDb.hosts")));
+                    RequiredList(options.VideoDb.Hosts, "videoDb.hosts"),
+                    RequiredHost(options.VideoDb.SessionHost, "videoDb.sessionHost"),
+                    RequiredHttpsOrigin(options.VideoDb.EmbedOrigin, "videoDb.embedOrigin")));
 
             services.AddUpstreamClient<VideoDbClient>();
+
+            // The session host is Cloudflare-fronted like liveball's; whether it needs the recipe is
+            // for a capture to say, but starting from the known-good one costs nothing.
+            services.AddUpstreamClient<VideoDbSessionClient>(CloudflareFrontedConnection);
+
+            // Composed here rather than by the container: the client it takes is this assembly's own,
+            // so the constructor that takes it cannot be public.
+            services.AddScoped(scope => new VideoDbSessionService(
+                scope.GetRequiredService<VideoDbSessionClient>()));
         }
 
         private void AddXpass(PlaybackOptions options)
@@ -111,16 +153,7 @@ public static class PlaybackDependencyInjection
                     RequiredHttpsUrls(options.Liveball.KeyPages, "liveball.keyPages")));
             services.AddSingleton<LiveballPageUrls>();
 
-            // Cloudflare scores the connection, not only the request: .NET's HTTP/2 handshake is
-            // fingerprinted and challenged where the same request over 1.1 is served, and the
-            // Accept headers of a page load are part of what passes.
-            services.AddUpstreamClient<LiveballClient>(client =>
-            {
-                client.DefaultRequestHeaders.Accept.ParseAdd("*/*");
-                client.DefaultRequestHeaders.AcceptLanguage.ParseAdd("en-US,en;q=0.9");
-                client.DefaultRequestVersion = HttpVersion.Version11;
-                client.DefaultVersionPolicy = HttpVersionPolicy.RequestVersionOrLower;
-            });
+            services.AddUpstreamClient<LiveballClient>(CloudflareFrontedConnection);
 
             services.AddScoped<LiveballKeyResolver>();
 

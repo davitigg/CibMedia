@@ -26,10 +26,14 @@ internal static partial class VideoDbPlaylistParser
     {
         if (string.IsNullOrWhiteSpace(file)) return [];
 
-        return file.Contains(HlsMarker, StringComparison.OrdinalIgnoreCase)
-            // Nothing to name it by; PlaybackSource fills the label in.
-            ? [new HlsStream(file, string.Empty)]
-            : ParseProgressiveStreams(file);
+        if (!file.Contains(HlsMarker, StringComparison.OrdinalIgnoreCase))
+            return ParseProgressiveStreams(file);
+
+        // A gated master is replaced by a session sentinel the head opens at play time; any other
+        // master plays as its own url. Nothing to name it by; PlaybackSource fills the label in.
+        return VideoDbSessionUri.TryReadCode(file) is { } code
+            ? [new HlsStream(VideoDbSessionUri.Mint(code, VideoDbSessionUri.StartQuality), string.Empty)]
+            : [new HlsStream(file, string.Empty)];
     }
 
     public static IReadOnlyList<PlaybackSubtitle> ParseSubtitles(string? subtitle)

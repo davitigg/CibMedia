@@ -38,6 +38,16 @@ public sealed class PlaybackActivity : Activity
     // stop must not overwrite real progress, and seeking to the end must not roll it forward.
     private static readonly TimeSpan MinimumSessionForProgress = TimeSpan.FromMinutes(2);
 
+    // A proactive renewal that blips retries this often, a few times inside the lead window, rather
+    // than giving up and letting the grant lapse into a visible stall.
+    private static readonly TimeSpan RenewRetryDelay = TimeSpan.FromSeconds(2);
+    private const int RenewAttempts = 3;
+
+    // A recovery is only worth doing while reloads keep playing: a lapsed session recovers and
+    // advances far past this, a stream broken for another reason reloads to the same spot. Once a
+    // reload buys less than this, the stream is treated as exhausted, not merely out of session.
+    private const long RecoveryProgressFloorMs = 2000;
+
     private PlaybackArgs? _args;
     private IPlaybackPreferences? _preferences;
 
@@ -67,7 +77,18 @@ public sealed class PlaybackActivity : Activity
     // A remote command can arrive while the one before it is still resolving.
     private readonly CancellationScope _resolving = new(CancellationToken.None);
 
+    // The live grant for a session stream, and the one-at-a-time scope its renewal loop runs under:
+    // a recovery cancels and restarts the renewal loop through it.
+    private PlaybackSession? _liveSession;
+    private readonly CancellationScope _sessionScope = new(CancellationToken.None);
+
+    // The position the last recovery reloaded from, so one that buys no progress is not tried again
+    // forever. -1 until the current stream's first recovery.
+    private long _recoveredFrom = -1;
+
     private PlaybackTitleView? _titleView;
+
+    private static IPlaybackSessions Sessions => AppServices.Provider.GetRequiredService<IPlaybackSessions>();
 
     protected override void AttachBaseContext(Context? @base)
     {
@@ -154,6 +175,7 @@ public sealed class PlaybackActivity : Activity
     protected override void OnDestroy()
     {
         _resolving.Dispose();
+        _sessionScope.Dispose();
 
         base.OnDestroy();
     }
@@ -280,6 +302,7 @@ public sealed class PlaybackActivity : Activity
         // Another stream carries its own tracks, named its own way, and a pick made against the
         // one before it means nothing against this one.
         _subtitle = null;
+        _recoveredFrom = -1;
 
         ControllerMenu.Dismiss();
     }
@@ -340,19 +363,197 @@ public sealed class PlaybackActivity : Activity
     {
         if (!_onScreen || _player is not null || _stream is null) return;
 
-        StartPlayer(_stream);
+        if (Sessions.Owns(_stream.Current.Url))
+            _ = RunSessionAsync(_stream);
+        else
+            StartPlayer(_stream);
+    }
+
+    // A session stream plays from a grant minted on the box, not from its url. Open it off the UI
+    // thread, build the player from what it grants, then keep it live until the player goes away.
+    // Mirrors StartAsync's supersede discipline: a later start cancels this one's token.
+    private async Task RunSessionAsync(PlayableStream stream)
+    {
+        var token = await _sessionScope.NextAsync().ConfigureAwait(true);
+
+        PlaybackSession session;
+        try
+        {
+            session = await Sessions.OpenAsync(stream.Current.Url, token).ConfigureAwait(true);
+        }
+        // HttpClient's own timeout is a cancellation too, but one this token never asked for.
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            return;
+        }
+        catch
+        {
+            if (!token.IsCancellationRequested) HandleStreamFailed(resolvable: true);
+            return;
+        }
+
+        // A teardown or switch during the handshake already moved on.
+        if (token.IsCancellationRequested || _player is not null || _stream != stream) return;
+
+        _liveSession = session;
+        StartPlayer(session.PlayUrl, isHls: true, session.Headers, session.Subtitles, stream.ResumePositionMs);
+
+        _ = RenewLoopAsync(session, token);
+    }
+
+    // Renew on the server's schedule, one chain under one token, without touching the player: what it
+    // loads after prepare hangs off the session, which a renewal keeps alive. Measured on the API 28
+    // emulator, one load plays 42 min across three renewals, a far seek and a late subtitle pick,
+    // while a reload costs the Mi Box 5.3 s of black and silence. RenewIn is a server delta, never
+    // the device clock (emulator-clock-TLS trap).
+    private async Task RenewLoopAsync(PlaybackSession session, CancellationToken token)
+    {
+        try
+        {
+            while (true)
+            {
+                await Task.Delay(session.RenewIn, token).ConfigureAwait(true);
+                if (token.IsCancellationRequested || _player is null) return;
+
+                // Null only once the lead window's retries are spent: the session then lapses at the
+                // segment layer and OnPlaybackFailed recovers from there.
+                if (await RenewWithRetryAsync(session, token).ConfigureAwait(true) is not { } renewed) return;
+                if (token.IsCancellationRequested || _player is null) return;
+
+                session = renewed;
+                _liveSession = session;
+            }
+        }
+        // Whatever a superseded renewal throws belongs to a loop that has already been replaced.
+        catch (Exception) when (token.IsCancellationRequested)
+        {
+        }
+    }
+
+    // A transient blip must not kill proactive renewal for the rest of the title: retry inside the
+    // lead window before the grant actually lapses. Cancellation stops it; exhausting the attempts
+    // returns null and leaves the session to lapse into a recovery.
+    private static async Task<PlaybackSession?> RenewWithRetryAsync(PlaybackSession session, CancellationToken token)
+    {
+        for (var attempt = 0; attempt < RenewAttempts; attempt++)
+        {
+            try
+            {
+                return await Sessions.RenewAsync(session, token).ConfigureAwait(true);
+            }
+            // A timeout is a cancellation too, but with this token live it is the blip being retried.
+            catch (Exception exception) when (!token.IsCancellationRequested)
+            {
+                Log.Warn(LogTag, $"Session renewal {attempt + 1} of {RenewAttempts} failed: {Brief(exception)}");
+                await Task.Delay(RenewRetryDelay, token).ConfigureAwait(true);
+            }
+        }
+
+        Log.Warn(LogTag, "Session renewal gave up; the session lapses into the recovery path.");
+
+        return null;
+    }
+
+    private enum SessionRecovery
+    {
+        Reloaded,
+        Failed,
+        Superseded
+    }
+
+    // A session stream's segments 403 once its session lapses, which reaches here as a resolvable IO
+    // error. Renew where the host still knows the session and open afresh where it does not (only
+    // renewals before expiry have been observed), then reload where the player stopped, rather than
+    // spend the provider's fallback on a stream that is not dead. Cancels the proactive loop and
+    // restarts it from the recovered grant.
+    private async Task<SessionRecovery> RecoverSessionAsync(PlaybackSession live, PlayableStream stream)
+    {
+        var token = await _sessionScope.NextAsync().ConfigureAwait(true);
+
+        PlaybackSession? recovered = null;
+
+        try
+        {
+            recovered = await Sessions.RenewAsync(live, token).ConfigureAwait(true);
+        }
+        catch (Exception) when (token.IsCancellationRequested)
+        {
+            return SessionRecovery.Superseded;
+        }
+        catch (Exception exception)
+        {
+            Log.Warn(LogTag, $"Session renewal during recovery failed, opening afresh: {Brief(exception)}");
+        }
+
+        if (recovered is null)
+        {
+            try
+            {
+                recovered = await Sessions.OpenAsync(stream.Current.Url, token).ConfigureAwait(true);
+            }
+            catch (Exception) when (token.IsCancellationRequested)
+            {
+                return SessionRecovery.Superseded;
+            }
+            catch (Exception exception)
+            {
+                Log.Warn(LogTag, $"A fresh session failed too: {Brief(exception)}");
+
+                return SessionRecovery.Failed;
+            }
+        }
+
+        if (token.IsCancellationRequested || _player is null || _stream != stream) return SessionRecovery.Superseded;
+
+        _liveSession = recovered;
+        ReloadAt(recovered);
+        _ = RenewLoopAsync(recovered, token);
+
+        return SessionRecovery.Reloaded;
+    }
+
+    // Swap a recovered grant's url into the player at the current position. The data source already
+    // carries the session headers, which no grant changes, so only the item moves.
+    private void ReloadAt(PlaybackSession session)
+    {
+        if (_player is not { } player) return;
+
+        var position = player.CurrentPosition;
+
+        // Read before the item goes: OnTracksChanged hands the new one this pick, and the last OnStop's
+        // would bring back a choice the viewer has since changed. A pick this player has not been
+        // given yet is still the viewer's, and its tracks cannot show it.
+        if (_subtitle is null || _subtitleApplied) _subtitle = SubtitleChoice.Of(player);
+        _subtitleApplied = false;
+        player.SetMediaItem(BuildMediaItem(session.PlayUrl, isHls: true, session.Subtitles), position > 0 ? position : 0);
+        player.Prepare();
     }
 
     private void StartPlayer(PlayableStream stream)
     {
+        StartPlayer(
+            stream.Current.Url,
+            stream.Current.IsHls,
+            stream.Source.Headers,
+            stream.Source.Subtitles,
+            stream.ResumePositionMs);
+    }
+
+    private void StartPlayer(
+        string url,
+        bool isHls,
+        IReadOnlyDictionary<string, string> headers,
+        IReadOnlyList<Subtitle> subtitles,
+        long resumePositionMs
+    )
+    {
         // The descriptor's headers are authoritative: several CDNs 403 ExoPlayer's default
         // user-agent. Accept is added because ExoPlayer's data source sends none, and at least one
         // CDN treats its absence as a bot signal and serves a bogus 200 in place of the manifest.
-        var entry = stream.Current;
-        var headers = new Dictionary<string, string>(stream.Source.Headers);
-        headers.TryAdd("Accept", "*/*");
+        var requestHeaders = new Dictionary<string, string>(headers);
+        requestHeaders.TryAdd("Accept", "*/*");
 
-        var dataSource = new DefaultHttpDataSource.Factory().SetDefaultRequestProperties(headers);
+        var dataSource = new DefaultHttpDataSource.Factory().SetDefaultRequestProperties(requestHeaders);
 
         _player = new ExoPlayerBuilder(this)
             .SetMediaSourceFactory(new DefaultMediaSourceFactory(new PngWrappedDataSourceFactory(dataSource!)))!
@@ -373,20 +574,24 @@ public sealed class PlaybackActivity : Activity
 
         _playerView!.Player = _player;
 
-        _player.SetMediaItem(
-            new MediaItem.Builder()
-                .SetUri(entry.Url)!
-                .SetMimeType(entry.IsHls ? MimeTypes.ApplicationM3u8 : null)!
-                .SetSubtitleConfigurations(SubtitleTracks.For(stream.Source.Subtitles))!
-                .Build());
+        _player.SetMediaItem(BuildMediaItem(url, isHls, subtitles));
 
-        if (stream.ResumePositionMs > 0) _player.SeekTo(stream.ResumePositionMs);
+        if (resumePositionMs > 0) _player.SeekTo(resumePositionMs);
 
         _player.Prepare();
         _player.PlayWhenReady = true;
 
         _progressSaved = false;
         _playbackStartedAt = DateTimeOffset.UtcNow;
+    }
+
+    private static MediaItem BuildMediaItem(string url, bool isHls, IReadOnlyList<Subtitle> subtitles)
+    {
+        return new MediaItem.Builder()
+            .SetUri(url)!
+            .SetMimeType(isHls ? MimeTypes.ApplicationM3u8 : null)!
+            .SetSubtitleConfigurations(SubtitleTracks.For(subtitles))!
+            .Build()!;
     }
 
     // The first chance to hand a new player the pick the last one was carrying: a track can only
@@ -424,7 +629,7 @@ public sealed class PlaybackActivity : Activity
     // ExoPlayer stops on an error and stays stopped on a frozen frame.
     private async void OnPlaybackFailed(PlaybackException? error)
     {
-        Log.Error(LogTag, $"Playback failed: {error?.ErrorCodeName} ({error?.ErrorCode}) {error?.Message}");
+        Log.Error(LogTag, $"Playback failed: {error?.ErrorCodeName} ({error?.ErrorCode}) {error?.Message}{Describe(error?.Cause)}");
 
         // Off ExoPlayer's own callback before the player is touched: it is still dispatching to
         // its listeners, and both paths below release it.
@@ -432,8 +637,85 @@ public sealed class PlaybackActivity : Activity
 
         if (IsFinishing) return;
 
-        // The provider's other streams, each once, before anything is said.
-        if (LooksResolvable(error) && _stream is { } playing)
+        var resolvable = LooksResolvable(error);
+
+        // A session stream failing resolvably is usually its session lapsing, not the stream dying:
+        // recover and reload before spending a within-provider fallback it does not have — but only
+        // while reloads keep playing. A stream broken for another reason reloads to the same spot,
+        // so once a recovery buys no progress it is treated as exhausted and falls back like any other.
+        if (resolvable && _liveSession is { } live && _stream is { } current && Sessions.Owns(current.Current.Url))
+        {
+            var position = _player?.CurrentPosition ?? 0;
+
+            if (_recoveredFrom >= 0 && position <= _recoveredFrom + RecoveryProgressFloorMs)
+            {
+                Log.Warn(LogTag, "Session stream failed again with no progress since its last recovery; treating it as exhausted.");
+            }
+            else
+            {
+                var recovery = await RecoverSessionAsync(live, current).ConfigureAwait(true);
+
+                // Back, Home or a switch took over while it ran, and owns the screen now.
+                if (recovery == SessionRecovery.Superseded || IsFinishing) return;
+
+                if (recovery == SessionRecovery.Reloaded)
+                {
+                    _recoveredFrom = position;
+
+                    return;
+                }
+            }
+        }
+
+        HandleStreamFailed(resolvable);
+    }
+
+    // The error code says only that a status was bad: this adds which, from where, and the edge's
+    // headers, where cf-mitigated marks a Cloudflare challenge. A WAF block and an origin 403 still
+    // print alike; a block is the one that keeps failing with no progress.
+    private static string Describe(Java.Lang.Throwable? cause)
+    {
+        if (cause is not HttpDataSourceInvalidResponseCodeException refused)
+            return cause is null ? "" : $": {cause.GetType().Name}: {cause.Message}";
+
+        var url = refused.DataSpec?.Uri;
+
+        return $": HTTP {refused.ResponseCode} from {url?.Host}{url?.Path}"
+               + $" (server {Header(refused, "server")}, cf-ray {Header(refused, "cf-ray")}, cf-mitigated {Header(refused, "cf-mitigated")})";
+    }
+
+    // The whole exception, a reply body included, is logged where it was thrown (events 3011 and
+    // 3012). The activity's lines say what it decided, so one capped line of the cause is enough.
+    private static string Brief(Exception exception)
+    {
+        var message = exception.Message;
+        var lineEnd = message.IndexOfAny(['\r', '\n']);
+        if (lineEnd >= 0) message = message[..lineEnd];
+
+        return $"{exception.GetType().Name}: {(message.Length <= 160 ? message : message[..160])}";
+    }
+
+    // The binding hands Java's Map<String, List<String>> over untyped, and servers vary the case.
+    private static string Header(HttpDataSourceInvalidResponseCodeException refused, string name)
+    {
+        if (refused.HeaderFields is null) return "-";
+
+        foreach (System.Collections.DictionaryEntry header in refused.HeaderFields)
+        {
+            if (string.Equals(header.Key?.ToString(), name, StringComparison.OrdinalIgnoreCase))
+                return header.Value?.ToString() ?? "-";
+        }
+
+        return "-";
+    }
+
+    // The provider's other streams, each once, then — out of them — the one thing said about it, with
+    // another provider one Provider-press away. Reused by the session-open-failure path.
+    private void HandleStreamFailed(bool resolvable)
+    {
+        if (_stream is not { } playing) return;
+
+        if (resolvable)
         {
             _failed.Add(playing.Current.Label);
 
@@ -449,17 +731,15 @@ public sealed class PlaybackActivity : Activity
             }
         }
 
-        if (_stream is not { } exhausted) return;
-
         Toasts.Show(
             this,
-            Strings.Format(this, ResourceConstant.String.playback_provider_failed, exhausted.Source.Provider),
+            Strings.Format(this, ResourceConstant.String.playback_provider_failed, playing.Source.Provider),
             ToastLength.Long);
 
         // One provider has nothing left to try, but another may still play this. The player stays
         // up on its stopped frame with the controls shown, so Provider is one press away; closing
         // would throw away a source the viewer never got to choose.
-        if (exhausted.Providers.Count > 1)
+        if (playing.Providers.Count > 1)
         {
             _playerView?.ShowController();
             return;
@@ -511,6 +791,11 @@ public sealed class PlaybackActivity : Activity
     // a livestream has no there.
     private IExoPlayer? Detach()
     {
+        // The player going away ends any renewal tied to it; a switch to another session stream
+        // re-arms it in the next StartPlayerIfReady.
+        _liveSession = null;
+        _ = _sessionScope.NextAsync();
+
         if (_player is not { } player) return null;
 
         if (_stream is { IsLive: false } && player.CurrentPosition > 0)

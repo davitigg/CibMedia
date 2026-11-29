@@ -44,6 +44,31 @@ public sealed class PlaybackMappingTests
     }
 
     [Fact]
+    public void A_session_sentinel_master_passes_through_core_untouched()
+    {
+        var stream = Response(Source(
+            PlaybackProvider.VideoDb,
+            Hls("", "videodb-session://cbfa7f87bb3723a1?quality=start"))).ToPlayableStream();
+
+        var entry = stream.Current;
+        Assert.True(entry.IsHls);
+        Assert.Equal("videodb-session://cbfa7f87bb3723a1?quality=start", entry.Url);
+        Assert.Null(entry.Language);
+    }
+
+    [Theory]
+    [InlineData("https://sub.test/English.vtt", "text/vtt")]
+    [InlineData("https://sub.test/English.vtt?token=abc", "text/vtt")]
+    [InlineData("https://em.test/native/s/EcjIIGL5?format=.vtt", "text/vtt")]
+    [InlineData("https://em.test/native/s/EcjIIGL5", null)]
+    public void Reads_a_subtitle_format_from_its_path_or_a_trailing_hint(string url, string? mimeType)
+    {
+        PlaybackSubtitle[] subtitles = [new("English", "en", url)];
+
+        Assert.Equal(mimeType, Assert.Single(subtitles.ToSubtitles()).MimeType);
+    }
+
+    [Fact]
     public void A_livestream_says_so()
     {
         var response = Response(Source(PlaybackProvider.Liveball, Hls("Channel 1", "c1.m3u8")))

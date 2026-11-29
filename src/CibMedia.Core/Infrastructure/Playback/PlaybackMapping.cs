@@ -33,12 +33,18 @@ internal static class PlaybackMapping
         return new PlayableStream(providers, playback.MediaType is PlaybackMediaType.Livestream);
     }
 
+    // Shared so a session-granted subtitle list maps the same way a resolved one does.
+    public static IReadOnlyList<Subtitle> ToSubtitles(this IReadOnlyList<PlaybackSubtitle> subtitles)
+    {
+        return
+        [
+            .. subtitles.Select(subtitle =>
+                new Subtitle(subtitle.Label, subtitle.Url, MimeTypeFor(subtitle.Url), subtitle.Language))
+        ];
+    }
+
     private static ProviderStreams ProviderOf(PlaybackSource source)
     {
-        var subtitles = source.Subtitles
-            .Select(subtitle => new Subtitle(subtitle.Label, subtitle.Url, MimeTypeFor(subtitle.Url), subtitle.Language))
-            .ToArray();
-
         var streams = source.Streams
             .Select(EntryOf)
             .OfType<StreamEntry>()
@@ -47,7 +53,7 @@ internal static class PlaybackMapping
         return new ProviderStreams(
             source.Provider.ToString(),
             new Dictionary<string, string>(source.Headers),
-            subtitles,
+            source.Subtitles.ToSubtitles(),
             streams);
     }
 
@@ -68,19 +74,25 @@ internal static class PlaybackMapping
     }
 
     // ExoPlayer needs the subtitle format up front; without a MIME type the track silently
-    // fails to load rather than erroring.
+    // fails to load rather than erroring. A signed url names no format in its path, so a trailing
+    // hint such as ?format=.vtt is read the same way when the path says nothing.
     private static string? MimeTypeFor(string url)
     {
-        var extension = url.Contains('?') ? url[..url.IndexOf('?')] : url;
+        var path = url.Contains('?') ? url[..url.IndexOf('?')] : url;
 
-        return extension switch
+        return MimeTypeNamedBy(path) ?? MimeTypeNamedBy(url);
+    }
+
+    private static string? MimeTypeNamedBy(string name)
+    {
+        return name switch
         {
-            _ when extension.EndsWith(".vtt", StringComparison.OrdinalIgnoreCase) => "text/vtt",
-            _ when extension.EndsWith(".srt", StringComparison.OrdinalIgnoreCase) => "application/x-subrip",
-            _ when extension.EndsWith(".ttml", StringComparison.OrdinalIgnoreCase)
-                || extension.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) => "application/ttml+xml",
-            _ when extension.EndsWith(".ssa", StringComparison.OrdinalIgnoreCase)
-                || extension.EndsWith(".ass", StringComparison.OrdinalIgnoreCase) => "text/x-ssa",
+            _ when name.EndsWith(".vtt", StringComparison.OrdinalIgnoreCase) => "text/vtt",
+            _ when name.EndsWith(".srt", StringComparison.OrdinalIgnoreCase) => "application/x-subrip",
+            _ when name.EndsWith(".ttml", StringComparison.OrdinalIgnoreCase)
+                || name.EndsWith(".xml", StringComparison.OrdinalIgnoreCase) => "application/ttml+xml",
+            _ when name.EndsWith(".ssa", StringComparison.OrdinalIgnoreCase)
+                || name.EndsWith(".ass", StringComparison.OrdinalIgnoreCase) => "text/x-ssa",
             _ => null
         };
     }
