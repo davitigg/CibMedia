@@ -1,10 +1,10 @@
-﻿{
-    "versionCode": 7,
-    "versionName": "2.5",
-    "apkUrl": "https://github.com/davitigg/CibMedia/releases/download/v2.5/cibmedia-2.5.apk",
-    "sha256": "c3b047df77b9a23d73ce11854085622c622f01adfdf0b6b7a858cce770a0c5bc",
-    "sizeBytes": 27534569,
-    "notes": "VideoDb plays again after its site changed.",
+{
+    "versionCode": 8,
+    "versionName": "2.6",
+    "apkUrl": "https://github.com/davitigg/CibMedia/releases/download/v2.6/cibmedia-2.6.apk",
+    "sha256": "ebd60af2b543e86f4d29d8c1538f51ac55d10e557030ce5b63df1c1465b2ae28",
+    "sizeBytes": 27591913,
+    "notes": "VideoDb titles play again through the short licensed session the site now requires.",
     "playback": {
         "videoDb": {
             "enabled": true,
