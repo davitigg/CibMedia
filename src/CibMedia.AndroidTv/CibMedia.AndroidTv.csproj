@@ -7,8 +7,8 @@
     <RootNamespace>CibMedia.AndroidTv</RootNamespace>
     <AssemblyName>CibMedia</AssemblyName>
     <ApplicationId>com.davitigg.cibmedia</ApplicationId>
-    <ApplicationVersion>9</ApplicationVersion>
-    <ApplicationDisplayVersion>2.7</ApplicationDisplayVersion>
+    <ApplicationVersion>10</ApplicationVersion>
+    <ApplicationDisplayVersion>2.8</ApplicationDisplayVersion>
     <AndroidManifest>AndroidManifest.xml</AndroidManifest>
     <TrimMode>full</TrimMode>
     <!-- IL2104: the assemblies rooted below are kept whole on purpose. IL2026: the playback

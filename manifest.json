@@ -1,10 +1,10 @@
 {
-    "versionCode": 9,
-    "versionName": "2.7",
-    "apkUrl": "https://github.com/davitigg/CibMedia/releases/download/v2.7/cibmedia-2.7.apk",
-    "sha256": "bb4b73415d20e9e8b0d2632745b4d2a86ca4c7315ea6d77684ca091edfee16e9",
+    "versionCode": 10,
+    "versionName": "2.8",
+    "apkUrl": "https://github.com/davitigg/CibMedia/releases/download/v2.8/cibmedia-2.8.apk",
+    "sha256": "a0d406676f2ea2ecc197ea4f3b49e3ec4bd45edbb1131897e3fb21340e484bf8",
     "sizeBytes": 27608297,
-    "notes": "Details pages show where a title was made, and more xpass servers play.",
+    "notes": "The app no longer closes itself when you return to it after the TV freed its memory.",
     "playback": {
         "videoDb": {
             "enabled": true,
