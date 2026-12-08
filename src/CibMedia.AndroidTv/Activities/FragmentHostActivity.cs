@@ -21,6 +21,10 @@ public abstract class FragmentHostActivity : FragmentActivity
 
     protected override void OnCreate(Bundle? savedInstanceState)
     {
+        // Ahead of base.OnCreate: in a process Android recreated from saved state, base.OnCreate
+        // restores the previous fragment, and its OnCreate already reads the services.
+        AppServices.Initialise(this);
+
         base.OnCreate(savedInstanceState);
 
         // Android resumes an existing task only when the launcher intent equals the one that
@@ -30,8 +34,6 @@ public abstract class FragmentHostActivity : FragmentActivity
             Finish();
             return;
         }
-
-        AppServices.Initialise(this);
 
         var host = new FrameLayout(this) { Id = ResourceConstant.Id.content_host };
         host.SetBackgroundColor(Tokens.BgBase(this));
