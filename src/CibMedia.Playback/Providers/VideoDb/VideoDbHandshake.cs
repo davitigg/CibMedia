@@ -118,6 +118,7 @@ internal static partial class VideoDbHandshake
             id,
             quality,
             point,
+            master,
             PlayUrl(master, quality),
             headers,
             ReadSidecarSubtitles(root),
@@ -126,11 +127,16 @@ internal static partial class VideoDbHandshake
 
     // The master is usually bare, but join with '&' when it already carries a query so a signed
     // master cannot turn into a double-'?' url the stream host rejects.
-    private static string PlayUrl(string master, string quality)
+    public static string PlayUrl(string master, string quality)
     {
         var separator = master.Contains('?') ? '&' : '?';
 
         return $"{master}{separator}quality={quality}&format=.m3u8";
+    }
+
+    public static string QualityListUrl(string master)
+    {
+        return $"{master}{(master.Contains('?') ? '&' : '?')}quality=list";
     }
 
     // Server fields only. The device clock drifts on the emulator and is never consulted — not for

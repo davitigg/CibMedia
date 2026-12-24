@@ -565,10 +565,13 @@ public sealed class PlaybackActivity : Activity
         var requestHeaders = new Dictionary<string, string>(headers);
         requestHeaders.TryAdd("Accept", "*/*");
 
-        var dataSource = new DefaultHttpDataSource.Factory().SetDefaultRequestProperties(requestHeaders);
+        var http = new DefaultHttpDataSource.Factory().SetDefaultRequestProperties(requestHeaders);
+
+        // Over the HTTP one because a session's master can arrive as a data: url.
+        var dataSource = new DefaultDataSource.Factory(this, http);
 
         _player = new ExoPlayerBuilder(this)
-            .SetMediaSourceFactory(new DefaultMediaSourceFactory(new PngWrappedDataSourceFactory(dataSource!)))!
+            .SetMediaSourceFactory(new DefaultMediaSourceFactory(new PngWrappedDataSourceFactory(dataSource)))!
             .Build();
 
         _player!.AddListener(new PlayerEventListener(OnPlaybackEnded, OnPlaybackFailed, OnTracksChanged));

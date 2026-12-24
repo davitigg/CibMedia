@@ -249,6 +249,17 @@ internal static partial class PlaybackLog
         Message = "videodb {Stage} failed")]
     public static partial void VideoDbSessionFailed(this ILogger logger, string stage, Exception exception);
 
+    [LoggerMessage(
+        EventId = 2015,
+        Level = LogLevel.Warning,
+        Message = "videodb qualities for {Code} did not read; it plays at {Quality} only")]
+    public static partial void VideoDbQualitiesUnread(
+        this ILogger logger,
+        string code,
+        string quality,
+        Exception exception
+    );
+
     // Warning, and the one line that tells a thin title apart from a stack having a bad few
     // minutes: both reach the head as nothing to play.
     [LoggerMessage(

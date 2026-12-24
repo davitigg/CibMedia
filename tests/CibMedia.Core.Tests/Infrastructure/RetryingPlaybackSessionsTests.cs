@@ -129,12 +129,13 @@ public sealed class RetryingPlaybackSessionsTests
             (HttpStatusCode.BadGateway, "<html>502 Bad Gateway</html>"),
             (HttpStatusCode.OK, """{"ticket":"t-1"}"""),
             (HttpStatusCode.OK,
-                """{"video":"cbfa7f87bb3723a1","id":"s-1","master":"https://session.test/native/s-1/g","expires":1000120,"serverTime":1000000000}"""));
+                """{"video":"cbfa7f87bb3723a1","id":"s-1","master":"https://session.test/native/s-1/g","expires":1000120,"serverTime":1000000000}"""),
+            (HttpStatusCode.OK, "[]"));
 
         var session = await OverTheWire(upstream).OpenAsync(SessionUrl, CancellationToken.None);
 
         Assert.StartsWith("https://session.test/native/s-1/g", session.PlayUrl, StringComparison.Ordinal);
-        Assert.Equal(3, upstream.Requests);
+        Assert.Equal(4, upstream.Requests);
     }
 
     private static HttpRequestException Fault(int status)

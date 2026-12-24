@@ -96,7 +96,7 @@ internal sealed partial class VideoDbPlaybackProvider(
         if (streams.Count is 0) return null;
 
         // A session stream plays from a grant the box mints, carrying the grant's own headers and
-        // subtitles — so the load-bearing choice here is dropping the dead cdn3 playlist subtitles;
+        // subtitles — so the load-bearing choice here is dropping the playlist's own subtitles;
         // its Referer is the embed origin only for a coherent debug view and is never read at play.
         // A direct stream keeps the raced mirror as its Referer and its real subtitles.
         var session = streams[0] is HlsStream hls && VideoDbSessionUri.IsSession(hls.Url);

@@ -14,6 +14,9 @@ internal sealed class VideoDbSessionClient(HttpClient http, VideoDbOptions optio
 {
     private const int CaptureBodyLimit = 2000;
 
+    // The player is waiting on this, and the grant plays without it.
+    private static readonly TimeSpan QualitiesBudget = TimeSpan.FromSeconds(4);
+
     public async Task<VideoDbSession> OpenAsync(
         string code,
         string quality,
@@ -41,6 +44,9 @@ internal sealed class VideoDbSessionClient(HttpClient http, VideoDbOptions optio
 
             stage = "session";
             var session = await RequestSessionAsync(code, quality, point, ticket, renewLead, cancellationToken);
+
+            if (await JoinQualitiesAsync(session, cancellationToken) is { } joined)
+                session = session with { PlayUrl = joined };
 
             logger.VideoDbSessionOpened(code, session.Id, session.RenewIn);
 
@@ -86,6 +92,43 @@ internal sealed class VideoDbSessionClient(HttpClient http, VideoDbOptions optio
         var body = await SendAsync("session", request, cancellationToken);
 
         return Read("session", body, reply => VideoDbHandshake.ParseSession(reply, code, quality, point, StreamHeaders(), renewLead));
+    }
+
+    // Null leaves the grant on the one quality it opened with, which plays on its own: a fault here
+    // costs the picture its sharpness, never the title.
+    private async Task<string?> JoinQualitiesAsync(VideoDbSession session, CancellationToken cancellationToken)
+    {
+        using var budget = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        budget.CancelAfter(QualitiesBudget);
+
+        try
+        {
+            var labels = VideoDbQualities.ReadLabels(
+                await ReadGrantedAsync(VideoDbHandshake.QualityListUrl(session.Master), budget.Token));
+
+            var masters = await Task.WhenAll(labels.Select(label =>
+                ReadGrantedAsync(VideoDbHandshake.PlayUrl(session.Master, label), budget.Token)));
+
+            return VideoDbQualities.Join(masters) is { } master ? VideoDbQualities.ToDataUrl(master) : null;
+        }
+        catch (Exception exception) when (!cancellationToken.IsCancellationRequested
+                                          && exception is HttpRequestException
+                                              or OperationCanceledException
+                                              or JsonException)
+        {
+            logger.VideoDbQualitiesUnread(session.Video, session.Quality, exception);
+
+            return null;
+        }
+    }
+
+    private async Task<string> ReadGrantedAsync(string url, CancellationToken cancellationToken)
+    {
+        using var request = Build(HttpMethod.Get, url);
+        using var response = await http.SendAsync(request, cancellationToken);
+        response.EnsureSuccessStatusCode();
+
+        return await response.Content.ReadAsStringAsync(cancellationToken);
     }
 
     // A 200 the parser cannot read is a changed shape or an HTML error page, and the body is the only

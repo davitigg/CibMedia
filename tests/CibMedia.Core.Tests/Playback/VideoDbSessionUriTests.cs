@@ -31,6 +31,9 @@ public sealed class VideoDbSessionUriTests
     [Theory]
     [InlineData("https://cdn3-videodb.online/vdb-stream/v2/cbfa7f87bb3723a1/master.m3u8", "cbfa7f87bb3723a1")]
     [InlineData("https://cdn3-videodb.online/vdb-stream/v2/f1baf009ddab4f3a/master.m3u8", "f1baf009ddab4f3a")]
+    [InlineData("https://s2.videodb.stream/s/down/9a30244aa415448b45373984e270f145/master.m3u8", "cbfa7f87bb3723a1")]
+    [InlineData("https://s2.videodb.stream/s/down/cc379f50bb7181c82a416b31d2992116/master.m3u8", "5ffec5e89728a62e")]
+    [InlineData("https://s2.videodb.stream/s/down/cc379f50bb7181c82a416b31d2992116_v2/master.m3u8", "700bff4391189cb9")]
     public void Reads_the_asset_code_from_a_gated_master(string master, string code)
     {
         Assert.Equal(code, VideoDbSessionUri.TryReadCode(master));
@@ -39,6 +42,7 @@ public sealed class VideoDbSessionUriTests
     [Theory]
     [InlineData("https://cdn3-videodb.online/hls/down/9a30244aa415448b45373984e270f145/master.m3u8")]
     [InlineData("https://cdn3-videodb.online/mp4/dubbed/release/Inception_2010/Inception_2010_GEO_SD.mp4")]
+    [InlineData("https://s2.videodb.stream/m/movies/12_22/Inception_2010/Inception_2010_ENG_HD.mp4")]
     [InlineData("https://example.com/other/master.m3u8")]
     public void Reads_no_code_from_anything_but_a_gated_master(string url)
     {
