@@ -570,7 +570,18 @@ public sealed class PlaybackActivity : Activity
         // Over the HTTP one because a session's master can arrive as a data: url.
         var dataSource = new DefaultDataSource.Factory(this, http);
 
+        // The streaming defaults, for every url. ExoPlayer takes a data: one for a file on the box and
+        // would let its buffer run down to a second before loading more: a stall every 50 s, measured.
+        var loadControl = new DefaultLoadControl.Builder()
+            .SetBufferDurationsMs(
+                DefaultLoadControl.DefaultMinBufferMs,
+                DefaultLoadControl.DefaultMaxBufferMs,
+                DefaultLoadControl.DefaultBufferForPlaybackMs,
+                DefaultLoadControl.DefaultBufferForPlaybackAfterRebufferMs)!
+            .Build();
+
         _player = new ExoPlayerBuilder(this)
+            .SetLoadControl(loadControl)!
             .SetMediaSourceFactory(new DefaultMediaSourceFactory(new PngWrappedDataSourceFactory(dataSource)))!
             .Build();
 
