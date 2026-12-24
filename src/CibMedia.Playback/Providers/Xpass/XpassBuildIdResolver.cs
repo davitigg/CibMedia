@@ -67,8 +67,8 @@ internal sealed partial class XpassBuildIdResolver(
         }
 
         var loaderSource = await http.GetStringAsync(Absolute(loader.Groups[1].Value), cancellationToken);
-        var playerPath = XpassObfuscatedBundle.DecodeStrings(loaderSource)
-            .Concat(XpassObfuscatedBundle.ReadLiterals(loaderSource))
+        var playerPath = ObfuscatedBundle.DecodeStrings(loaderSource)
+            .Concat(ObfuscatedBundle.ReadLiterals(loaderSource))
             .FirstOrDefault(IsPlayerScript);
         if (playerPath is null)
         {
@@ -78,7 +78,7 @@ internal sealed partial class XpassBuildIdResolver(
         }
 
         var playerSource = await http.GetStringAsync(Absolute(playerPath), cancellationToken);
-        var buildId = XpassObfuscatedBundle.DecodeStrings(playerSource)
+        var buildId = ObfuscatedBundle.DecodeStrings(playerSource)
             .FirstOrDefault(value => value.StartsWith(BuildIdPrefix, StringComparison.Ordinal));
         if (buildId is null)
         {

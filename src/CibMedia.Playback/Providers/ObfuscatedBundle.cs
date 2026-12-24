@@ -1,30 +1,32 @@
 using System.Text;
 using System.Text.RegularExpressions;
 
-namespace CibMedia.Playback.Providers.Xpass;
+namespace CibMedia.Playback.Providers;
 
 // Reads the string table out of an obfuscator.io bundle. The literals present when it ran sit in one
 // array, custom-alphabet base64 encoded, and each entry decodes on its own: the rotation the bundle
 // applies at load only changes which call-site index maps to which entry, so scanning the whole
 // decoded table finds any literal without executing the script.
-internal static partial class XpassObfuscatedBundle
+internal static partial class ObfuscatedBundle
 {
     private const string Alphabet = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789+/=";
 
     public static IEnumerable<string> DecodeStrings(string bundle)
     {
+        return ReadTable(bundle).OfType<string>();
+    }
+
+    // Every entry in its place, null where one does not decode, for a caller that needs the index.
+    public static IReadOnlyList<string?> ReadTable(string bundle)
+    {
         string? table = null;
-        foreach (Match candidate in ArrayLiteralRegex().Matches(bundle))
+        foreach (Match candidate in StringArrayRegex().Matches(bundle))
             if (table is null || candidate.Length > table.Length)
                 table = candidate.Value;
 
-        if (table is null) yield break;
-
-        foreach (Match literal in StringLiteralRegex().Matches(table))
-        {
-            var decoded = TryDecode(Unescape(literal.Groups[1].Value));
-            if (decoded is not null) yield return decoded;
-        }
+        return table is null
+            ? []
+            : [.. ReadLiterals(table).Select(TryDecode)];
     }
 
     // The obfuscator only tabulates the literals present when it ran; anything written into the
@@ -59,7 +61,7 @@ internal static partial class XpassObfuscatedBundle
         return Encoding.UTF8.GetString(bytes.ToArray());
     }
 
-    private static string Unescape(string literal)
+    public static string Unescape(string literal)
     {
         if (!literal.Contains('\\')) return literal;
 
@@ -98,9 +100,10 @@ internal static partial class XpassObfuscatedBundle
         return result.ToString();
     }
 
-    // The table is the largest bracketed run in the file; base64 never contains ']'.
-    [GeneratedRegex(@"\[[^\]]*\]")]
-    private static partial Regex ArrayLiteralRegex();
+    // The table is the largest array of nothing but strings: a bundle can carry a longer run of
+    // obfuscated arithmetic.
+    [GeneratedRegex(@"\[\s*(?:'(?:\\.|[^'\\])*'\s*,?\s*)+\]")]
+    private static partial Regex StringArrayRegex();
 
     [GeneratedRegex(@"'((?:\\.|[^'\\])*)'")]
     private static partial Regex StringLiteralRegex();

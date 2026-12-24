@@ -248,4 +248,47 @@ internal static partial class PlaybackLog
         Level = LogLevel.Warning,
         Message = "videodb {Stage} failed")]
     public static partial void VideoDbSessionFailed(this ILogger logger, string stage, Exception exception);
+
+    // Warning, and the one line that tells a thin title apart from a stack having a bad few
+    // minutes: both reach the head as nothing to play.
+    [LoggerMessage(
+        EventId = 2013,
+        Level = LogLevel.Warning,
+        Message = "bingeapi offered {ServerCount} server(s) for {Path} and none of them resolved")]
+    public static partial void BingeApiNothingVerified(this ILogger logger, string path, int serverCount);
+
+    [LoggerMessage(
+        EventId = 2014,
+        Level = LogLevel.Debug,
+        Message = "bingeapi server {Server} did not resolve for {Path}")]
+    public static partial void BingeApiServerUnverified(
+        this ILogger logger,
+        string? server,
+        string path,
+        Exception exception
+    );
+
+    [LoggerMessage(
+        EventId = 3013,
+        Level = LogLevel.Warning,
+        Message = "bingeapi player config unreadable: {Reason}. bingeapi stays dark until the recipe is updated")]
+    public static partial void BingeApiConfigUnreadable(this ILogger logger, string reason);
+
+    [LoggerMessage(
+        EventId = 3016,
+        Level = LogLevel.Warning,
+        Message = "bingeapi key unreadable: {Reason}. bingeapi stays dark until the recipe is updated")]
+    public static partial void BingeApiKeyUnreadable(this ILogger logger, string reason);
+
+    [LoggerMessage(
+        EventId = 3014,
+        Level = LogLevel.Warning,
+        Message = "bingeapi reply for {Path} could not be decrypted; the payload shape or key has changed")]
+    public static partial void BingeApiDecryptFailed(this ILogger logger, string path);
+
+    [LoggerMessage(
+        EventId = 3015,
+        Level = LogLevel.Warning,
+        Message = "bingeapi reply for {Path} is not JSON the player expects")]
+    public static partial void BingeApiReplyUnreadable(this ILogger logger, string path, Exception exception);
 }

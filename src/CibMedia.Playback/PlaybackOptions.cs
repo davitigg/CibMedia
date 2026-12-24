@@ -10,6 +10,8 @@ public sealed record PlaybackOptions
 
     public LiveballSettings Liveball { get; init; } = new();
 
+    public BingeApiSettings BingeApi { get; init; } = new();
+
     public sealed record VideoDbSettings
     {
         public bool Enabled { get; init; }
@@ -42,5 +44,13 @@ public sealed record PlaybackOptions
 
         // Read together when the key is recovered: one page rarely pins it down alone.
         public IReadOnlyList<string> KeyPages { get; init; } = [];
+    }
+
+    public sealed record BingeApiSettings
+    {
+        public bool Enabled { get; init; }
+
+        // The embed host is also the Referer and Origin its segment hosts require.
+        public string Host { get; init; } = "";
     }
 }

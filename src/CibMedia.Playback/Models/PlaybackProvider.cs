@@ -4,5 +4,6 @@ public enum PlaybackProvider
 {
     VideoDb,
     Xpass,
-    Liveball
+    Liveball,
+    BingeApi
 }

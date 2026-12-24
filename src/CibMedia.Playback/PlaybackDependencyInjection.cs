@@ -3,6 +3,7 @@ using System.Net;
 using Microsoft.Extensions.Caching.Memory;
 using CibMedia.Playback.Models;
 using CibMedia.Playback.Providers;
+using CibMedia.Playback.Providers.BingeApi;
 using CibMedia.Playback.Providers.Liveball;
 using CibMedia.Playback.Providers.VideoDb;
 using CibMedia.Playback.Providers.Xpass;
@@ -86,10 +87,12 @@ public static class PlaybackDependencyInjection
             services.AddVideoDb(options);
             services.AddXpass(options);
             services.AddLiveball(options);
+            services.AddBingeApi(options);
 
             // Order is the order sources are offered to the player, and the order they are advertised.
             services.AddTmdbProvider<VideoDbPlaybackProvider>();
             services.AddTmdbProvider<XpassPlaybackProvider>();
+            services.AddTmdbProvider<BingeApiPlaybackProvider>();
 
             // Composed here rather than by the container: a stack is this assembly's own, so a
             // constructor taking one cannot be public.
@@ -166,6 +169,16 @@ public static class PlaybackDependencyInjection
                 scope.GetRequiredService<LiveballOptions>(),
                 scope.GetRequiredService<IMemoryCache>(),
                 scope.GetRequiredService<ILogger<LiveballPlaybackService>>()));
+        }
+
+        private void AddBingeApi(PlaybackOptions options)
+        {
+            services.AddSingleton(
+                new BingeApiOptions(
+                    options.BingeApi.Enabled,
+                    RequiredHost(options.BingeApi.Host, "bingeApi.host")));
+
+            services.AddUpstreamClient<BingeApiClient>(CloudflareFrontedConnection);
         }
 
         // Both registrations resolve back to one instance: scoped counts per registration, so

@@ -14,7 +14,8 @@ public sealed class PlaybackDocumentTests
             "enabled": true,
             "pageHosts": ["liveball.test"],
             "keyPages": ["https://liveball.test/news/ufc"]
-          }
+          },
+          "bingeApi": { "enabled": true, "host": "bingeapi.test" }
         }
         """;
 
@@ -43,6 +44,7 @@ public sealed class PlaybackDocumentTests
     [InlineData("\"embedOrigin\": \"https://embed.test\"", "\"embedOrigin\": \"http://embed.test\"")]
     [InlineData("\"embedOrigin\": \"https://embed.test\"", "\"embedOrigin\": \"https://user@embed.test\"")]
     [InlineData("\"sessionHost\": \"session.test\"", "\"sessionHost\": \"2001:db8::1\"")]
+    [InlineData("\"host\": \"bingeapi.test\"", "\"host\": \"https://bingeapi.test\"")]
     public void A_document_that_would_throw_at_launch_is_refused(string published, string broken)
     {
         Assert.False(PlaybackDocument.IsUsable(Complete.Replace(published, broken)));

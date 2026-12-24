@@ -32,6 +32,10 @@
                 "https://liveball.sx/news/tennis-usopen",
                 "https://liveball.sx/news/tennis-usopen2"
             ]
+        },
+        "bingeApi": {
+            "enabled": true,
+            "host": "bingeapi.st"
         }
     }
 }

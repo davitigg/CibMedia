@@ -45,6 +45,11 @@ public sealed class LocalPlaybackCacheTests
                 Enabled = true,
                 PageHosts = ["liveball.test"],
                 KeyPages = ["https://liveball.test/news"]
+            },
+            BingeApi = new PlaybackOptions.BingeApiSettings
+            {
+                Enabled = true,
+                Host = "bingeapi.test"
             }
         });
 
