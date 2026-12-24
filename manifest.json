@@ -1,10 +1,10 @@
 {
-    "versionCode": 10,
-    "versionName": "2.8",
-    "apkUrl": "https://github.com/davitigg/CibMedia/releases/download/v2.8/cibmedia-2.8.apk",
-    "sha256": "a0d406676f2ea2ecc197ea4f3b49e3ec4bd45edbb1131897e3fb21340e484bf8",
-    "sizeBytes": 27608297,
-    "notes": "The app no longer closes itself when you return to it after the TV freed its memory.",
+    "versionCode": 11,
+    "versionName": "2.9",
+    "apkUrl": "https://github.com/davitigg/CibMedia/releases/download/v2.9/cibmedia-2.9.apk",
+    "sha256": "37f5380e0e5920a573082c803011b8beec4cafc746aadabc6c32095fd3b70fad",
+    "sizeBytes": 27690217,
+    "notes": "Adds BingeApi as a new source, fixes VideoDb and plays it in higher quality.",
     "playback": {
         "videoDb": {
             "enabled": true,
