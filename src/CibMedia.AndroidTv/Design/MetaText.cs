@@ -34,12 +34,12 @@ public static class MetaText
         var head = Join(parts);
         var text = string.IsNullOrWhiteSpace(secondLine) ? head : $"{head}\n\n{secondLine}";
         var span = new SpannableString(text);
-        var start = text.IndexOf(Star);
+        var start = head.IndexOf(Star);
 
         if (start >= 0)
         {
-            var separator = text.IndexOf('•', start);
-            var end = separator < 0 ? text.Length : separator - 1;
+            var separator = head.IndexOf('•', start);
+            var end = separator < 0 ? head.Length : separator - 1;
 
             span.SetSpan(
                 new ForegroundColorSpan(Tokens.AccentGold(context)),
