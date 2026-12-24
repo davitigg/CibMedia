@@ -179,6 +179,14 @@ public static class PlaybackDependencyInjection
                     RequiredHost(options.BingeApi.Host, "bingeApi.host")));
 
             services.AddUpstreamClient<BingeApiClient>(CloudflareFrontedConnection);
+
+            // Composed here rather than by the container: the client it takes is this assembly's own,
+            // so the constructor that takes it cannot be public.
+            services.AddScoped(scope => new BingeApiLinkService(
+                scope.GetRequiredService<BingeApiClient>(),
+                scope.GetRequiredService<BingeApiOptions>(),
+                scope.GetRequiredService<IMemoryCache>(),
+                scope.GetRequiredService<ILogger<BingeApiLinkService>>()));
         }
 
         // Both registrations resolve back to one instance: scoped counts per registration, so

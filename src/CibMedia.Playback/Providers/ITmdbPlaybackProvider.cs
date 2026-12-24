@@ -30,11 +30,18 @@ internal interface ITmdbPlaybackProvider
     // the burst it is counting.
     static readonly TimeSpan RefusedTtl = TimeSpan.FromMinutes(1);
 
-    // Only an origin turning this box away earns the long window: that is the one fault retrying
-    // makes worse. Everything else — a 502, a request that ran out of time — is the upstream having
-    // a moment, which the short window is long enough for.
+    // The most an upstream is taken at its word for: one absurd reply must not cost a stack the day.
+    static readonly TimeSpan LongestAskedWait = TimeSpan.FromHours(1);
+
+    // A reply that says how long to stay away is believed, up to the cap above. Failing that, only
+    // an origin turning this box away earns the long window: that is the one fault retrying makes
+    // worse. Everything else — a 502, a request that ran out of time — is the upstream having a
+    // moment, which the short window is long enough for.
     static TimeSpan OutageFor(Exception fault)
     {
+        if (fault is UpstreamRefusedException { RetryAfter: { } asked } && asked > TimeSpan.Zero)
+            return asked < LongestAskedWait ? asked : LongestAskedWait;
+
         return fault is HttpRequestException
         {
             StatusCode: HttpStatusCode.TooManyRequests or HttpStatusCode.Forbidden

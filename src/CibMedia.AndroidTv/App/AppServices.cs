@@ -92,7 +92,9 @@ public static class AppServices
         services.AddSingleton<IPlaybackHistory>(_ => new PreferencesPlaybackHistory(context));
         services.AddSingleton<IStreamProvider>(sp => ActivatorUtilities.CreateInstance<LocalStreamProvider>(sp));
         services.AddSingleton<IPlaybackSessions>(sp => new RetryingPlaybackSessions(
-            ActivatorUtilities.CreateInstance<VideoDbSessionGateway>(sp),
+            new RoutedPlaybackSessions(
+                ActivatorUtilities.CreateInstance<VideoDbSessionGateway>(sp),
+                ActivatorUtilities.CreateInstance<BingeApiSessionGateway>(sp)),
             sp.GetRequiredService<ILogger<RetryingPlaybackSessions>>()));
         services.AddSingleton<WatchHistoryRecorder>();
 

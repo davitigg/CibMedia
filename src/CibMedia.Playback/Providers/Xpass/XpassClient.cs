@@ -1,3 +1,4 @@
+using CibMedia.Playback.Extensions;
 using CibMedia.Playback.Logging;
 using System.Buffers.Text;
 using System.Security.Cryptography;
@@ -61,7 +62,7 @@ internal sealed partial class XpassClient(
     {
         var pageUrl = $"https://{options.PlayerHost}/e/{path}?autostart=false";
 
-        var page = await http.GetStringAsync(pageUrl, cancellationToken);
+        var page = await GetPageAsync(pageUrl, cancellationToken);
 
         var dataUrl = DataUrlRegex().Match(page).Groups[1].Value;
         if (dataUrl.Length is 0) return [];
@@ -102,12 +103,20 @@ internal sealed partial class XpassClient(
         return [];
     }
 
+    private async Task<string> GetPageAsync(string pageUrl, CancellationToken cancellationToken)
+    {
+        using var response = await http.GetAsync(pageUrl, cancellationToken);
+        response.EnsureAnswered();
+
+        return await response.Content.ReadAsStringAsync(cancellationToken);
+    }
+
     private async Task<string> GetCiphertextAsync(string dataUrl, string pageUrl, CancellationToken cancellationToken)
     {
         using var request = new HttpRequestMessage(HttpMethod.Get, $"https://{options.PlayerHost}{dataUrl}");
         request.Headers.Referrer = new Uri(pageUrl);
         using var response = await http.SendAsync(request, cancellationToken);
-        response.EnsureSuccessStatusCode();
+        response.EnsureAnswered();
 
         return (await response.Content.ReadAsStringAsync(cancellationToken)).Trim();
     }

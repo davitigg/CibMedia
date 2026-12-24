@@ -5,7 +5,16 @@ namespace CibMedia.Playback.Providers.BingeApi;
 
 internal static class BingeApiMapping
 {
-    public static string LabelFor(BingeApiServer server, int index)
+    // Under the names the viewer picks from. A name is how a server is found again, so one that
+    // repeats is offered once.
+    public static IEnumerable<(BingeApiServer Server, string Label)> Label(IReadOnlyList<BingeApiServer> servers)
+    {
+        return servers
+            .Select((server, index) => (Server: server, Label: LabelFor(server, index)))
+            .DistinctBy(entry => entry.Label, StringComparer.OrdinalIgnoreCase);
+    }
+
+    private static string LabelFor(BingeApiServer server, int index)
     {
         return string.IsNullOrWhiteSpace(server.Label) ? $"Server {index + 1}" : server.Label.Trim();
     }

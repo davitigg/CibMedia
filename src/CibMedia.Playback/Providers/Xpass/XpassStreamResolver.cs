@@ -1,3 +1,4 @@
+using CibMedia.Playback.Extensions;
 using CibMedia.Playback.Logging;
 using System.Buffers.Binary;
 using System.Net;
@@ -382,7 +383,7 @@ internal sealed partial class XpassStreamResolver(HttpClient http, XpassOptions 
         using var hop = StartHop(cancellationToken);
         using var request = NewRequest(uri);
         using var response = await http.SendAsync(request, hop.Token);
-        response.EnsureSuccessStatusCode();
+        response.EnsureAnswered();
 
         return await response.Content.ReadAsByteArrayAsync(hop.Token);
     }
@@ -395,7 +396,7 @@ internal sealed partial class XpassStreamResolver(HttpClient http, XpassOptions 
         using var request = NewRequest(uri);
         request.Headers.Range = new RangeHeaderValue(0, length - 1);
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, hop.Token);
-        response.EnsureSuccessStatusCode();
+        response.EnsureAnswered();
 
         await using var stream = await response.Content.ReadAsStreamAsync(hop.Token);
         var buffer = new byte[length];

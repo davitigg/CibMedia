@@ -1,5 +1,6 @@
 using System.Net;
 using System.Text.Json;
+using CibMedia.Playback.Extensions;
 using CibMedia.Playback.Logging;
 using CibMedia.Playback.Providers.BingeApi.Models;
 using Microsoft.Extensions.Caching.Memory;
@@ -17,18 +18,27 @@ internal sealed class BingeApiClient(
     // bundle is read the first time a page names it.
     private static readonly TimeSpan KeyTtl = TimeSpan.FromDays(30);
 
+    // How long a title's ticket and server list serve further links. The player itself refreshes
+    // the list at 100 minutes and calls the ticket stale at four hours.
+    private static readonly TimeSpan CatalogTtl = TimeSpan.FromHours(1);
+
     // One budget for the page, the player bundle and the sources list. The resolve of each server
     // is bounded by the provider's probe deadline instead.
     private static readonly TimeSpan ReadBudget = TimeSpan.FromSeconds(8);
 
     public async Task<BingeApiCatalog?> GetCatalogAsync(string path, CancellationToken cancellationToken)
     {
+        if (cache.TryGetValue<BingeApiCatalog>(CatalogKey(path), out var held)) return held;
+
         using var read = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         read.CancelAfter(ReadBudget);
 
         try
         {
-            return await ReadCatalogAsync(path, read.Token);
+            var catalog = await ReadCatalogAsync(path, read.Token);
+            if (catalog is { Servers.Count: > 0 }) cache.Set(CatalogKey(path), catalog, CatalogTtl);
+
+            return catalog;
         }
         catch (OperationCanceledException cancellation)
             when (read.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -37,6 +47,7 @@ internal sealed class BingeApiClient(
         }
     }
 
+    // Null when the server answers with nothing this app can play.
     public async Task<BingeApiResolveReply?> ResolveAsync(
         string path,
         BingeApiCatalog catalog,
@@ -50,12 +61,29 @@ internal sealed class BingeApiClient(
 
         using var request = NewRequest(HttpMethod.Get, uri, catalog.Ticket);
         using var response = await http.SendAsync(request, cancellationToken);
+
+        // A refused ticket is refused for every server it came with.
+        if (response.StatusCode is HttpStatusCode.Forbidden) cache.Remove(CatalogKey(path));
+
         var body = await SuccessBodyAsync(response, "resolve", path, cancellationToken);
         if (body is null) return null;
 
         var reply = ReadReply<BingeApiResolveReply>(body, catalog.ApiKey, catalog.Ticket, path);
 
-        return reply is { Ok: not false, Url: { Length: > 0 } } ? reply : null;
+        return reply is { Ok: not false } && IsHls(reply) ? reply : null;
+    }
+
+    private static string CatalogKey(string path)
+    {
+        return $"playback:bingeapi:catalog:{path}";
+    }
+
+    private static bool IsHls(BingeApiResolveReply reply)
+    {
+        return Uri.TryCreate(reply.Url, UriKind.Absolute, out var url)
+               && url.Scheme == Uri.UriSchemeHttps
+               && (string.IsNullOrWhiteSpace(reply.Type)
+                   || string.Equals(reply.Type, "hls", StringComparison.OrdinalIgnoreCase));
     }
 
     private async Task<BingeApiCatalog?> ReadCatalogAsync(string path, CancellationToken cancellationToken)
@@ -157,13 +185,33 @@ internal sealed class BingeApiClient(
         CancellationToken cancellationToken
     )
     {
-        if (!response.IsSuccessStatusCode)
-            throw new HttpRequestException(
-                $"bingeapi {stage} for {path} returned {(int)response.StatusCode}.",
-                null,
-                response.StatusCode);
+        var body = await response.Content.ReadAsStringAsync(cancellationToken);
+        if (response.IsSuccessStatusCode) return body;
 
-        return await response.Content.ReadAsStringAsync(cancellationToken);
+        throw new UpstreamRefusedException(
+            $"bingeapi {stage} for {path} returned {(int)response.StatusCode}.",
+            response.StatusCode,
+            response.RetryAfter() ?? ReadRetryAfter(body));
+    }
+
+    // {"ok":false,"error":"rate_limited","retry_after":562}
+    private static TimeSpan? ReadRetryAfter(string body)
+    {
+        try
+        {
+            using var document = JsonDocument.Parse(body);
+
+            return document.RootElement.ValueKind is JsonValueKind.Object
+                   && document.RootElement.TryGetProperty("retry_after", out var seconds)
+                   && seconds.ValueKind is JsonValueKind.Number
+                   && seconds.TryGetInt32(out var wait)
+                ? TimeSpan.FromSeconds(wait)
+                : null;
+        }
+        catch (JsonException)
+        {
+            return null;
+        }
     }
 
     private T? ReadReply<T>(string body, string? apiKey, string ticket, string path)

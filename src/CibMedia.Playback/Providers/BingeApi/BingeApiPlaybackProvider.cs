@@ -14,8 +14,10 @@ internal sealed class BingeApiPlaybackProvider(
     ILogger<BingeApiPlaybackProvider> logger
 ) : ITmdbPlaybackProvider
 {
-    private const string OutageKey = "playback:bingeapi:unavailable";
-    private const int EnoughStreams = 3;
+    public const string OutageKey = "playback:bingeapi:unavailable";
+
+    // The one that plays and two to fall back on.
+    private const int StreamsOffered = 3;
 
     private static readonly TimeSpan ProbeDeadline = TimeSpan.FromSeconds(12);
 
@@ -48,16 +50,9 @@ internal sealed class BingeApiPlaybackProvider(
 
         if (resolved.Streams.Count is 0) return null;
 
-        var headers = new Dictionary<string, string>
-        {
-            ["Referer"] = $"https://{options.Host}/",
-            ["Origin"] = $"https://{options.Host}",
-            ["User-Agent"] = BrowserUserAgent.Value
-        };
-
         return new PlaybackSource(
             Provider,
-            headers,
+            options.StreamHeaders(),
             resolved.Streams,
             resolved.Subtitles);
     }
@@ -100,64 +95,48 @@ internal sealed class BingeApiPlaybackProvider(
         }
     }
 
-    private async Task<(List<PlaybackStream> Streams, IReadOnlyList<PlaybackSubtitle> Subtitles)> ResolveServersAsync(
-        string path,
-        BingeApiCatalog catalog,
-        CancellationToken cancellationToken
-    )
+    // Stops at the first server that answers: each asked counts against the origin's limit, which
+    // was measured at about seventeen titles of three. The next ones are offered by name alone.
+    private async Task<(IReadOnlyList<PlaybackStream> Streams, IReadOnlyList<PlaybackSubtitle> Subtitles)>
+        ResolveServersAsync(string path, BingeApiCatalog catalog, CancellationToken cancellationToken)
     {
         using var probe = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
         probe.CancelAfter(ProbeDeadline);
 
-        var streams = new List<PlaybackStream>();
-        IReadOnlyList<PlaybackSubtitle> subtitles = [];
+        var servers = BingeApiMapping.Label(catalog.Servers).ToList();
 
-        try
+        for (var index = 0; index < servers.Count && !probe.IsCancellationRequested; index++)
         {
-            for (var index = 0; index < catalog.Servers.Count && streams.Count < EnoughStreams; index++)
+            var (server, label) = servers[index];
+
+            try
             {
-                if (probe.IsCancellationRequested) break;
+                var reply = await client.ResolveAsync(path, catalog, server.SourceUrl!, probe.Token);
+                if (reply is null) continue;
 
-                var server = catalog.Servers[index];
-                if (string.IsNullOrWhiteSpace(server.SourceUrl)) continue;
+                var named = servers
+                    .Skip(index + 1)
+                    .Take(StreamsOffered - 1)
+                    .Select(next => new HlsStream(BingeApiServerUri.Mint(path, next.Label), next.Label));
 
-                try
-                {
-                    var reply = await client.ResolveAsync(path, catalog, server.SourceUrl!, probe.Token);
-                    if (reply is null || !IsHls(reply)) continue;
+                return (
+                    [new HlsStream(reply.Url!, label), .. named],
+                    BingeApiMapping.ParseSubtitles(reply.Subtitles));
+            }
+            catch (OperationCanceledException)
+                when (probe.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+            {
+                break;
+            }
+            catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
+            {
+                if (cancellationToken.IsCancellationRequested) throw;
+                if (exception is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests }) throw;
 
-                    streams.Add(new HlsStream(reply.Url!, BingeApiMapping.LabelFor(server, index)));
-                    if (subtitles.Count is 0) subtitles = BingeApiMapping.ParseSubtitles(reply.Subtitles);
-                }
-                catch (OperationCanceledException)
-                    when (probe.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
-                {
-                    break;
-                }
-                catch (Exception exception) when (exception is HttpRequestException or OperationCanceledException)
-                {
-                    if (cancellationToken.IsCancellationRequested) throw;
-                    if (exception is HttpRequestException { StatusCode: HttpStatusCode.TooManyRequests }) throw;
-
-                    logger.BingeApiServerUnverified(server.Label, path, exception);
-                }
+                logger.BingeApiServerUnverified(server.Label, path, exception);
             }
         }
-        finally
-        {
-            await probe.CancelAsync();
-        }
 
-        return (streams, subtitles);
-    }
-
-    private static bool IsHls(BingeApiResolveReply reply)
-    {
-        if (string.IsNullOrWhiteSpace(reply.Url)) return false;
-        if (!Uri.TryCreate(reply.Url, UriKind.Absolute, out var uri)) return false;
-        if (uri.Scheme != Uri.UriSchemeHttps) return false;
-
-        return string.IsNullOrWhiteSpace(reply.Type)
-               || string.Equals(reply.Type, "hls", StringComparison.OrdinalIgnoreCase);
+        return ([], []);
     }
 }
